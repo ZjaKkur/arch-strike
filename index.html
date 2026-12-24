@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Arch Strike Version 1 — FPS 3D (Arch Linux)</title>
+  <link rel="stylesheet" href="./src/styles/main.css" />
+</head>
+<body>
+  <div id="app-root">
+    <!-- Persistent Top Nav for Menu Views -->
+    <header id="top-nav" class="top-nav">
+      <div class="brand">
+        <span class="brand-badge">AS</span>
+        <div class="brand-text">
+          <div class="brand-title">ARCH STRIKE</div>
+          <div class="brand-sub">VERSION 1 • ARCH LINUX</div>
+        </div>
+      </div>
+      <nav class="nav-tabs">
+        <button class="nav-btn active" data-view="lobby">JUGAR</button>
+        <button class="nav-btn" data-view="armory">ARMERÍA</button>
+        <button class="nav-btn" data-view="gunsmith">GUNSMITH 3D</button>
+        <button class="nav-btn" data-view="settings">CONFIGURACIÓN</button>
+      </nav>
+      <div class="profile-strip">
+        <span class="pill-hud" id="nav-hud-badge" title="HUD Activo">HUD: CoD</span>
+        <span class="pill-lvl" id="nav-level">NV 1</span>
+        <span class="pill-credits" id="nav-credits">50,000</span>
+      </div>
+    </header>
+
+    <!-- View: Lobby / Main Menu -->
+    <section id="view-lobby" class="view active"></section>
+
+    <!-- View: Armory (Combat Arena inspired) -->
+    <section id="view-armory" class="view"></section>
+
+    <!-- View: Gunsmith 3D (CoD inspired) -->
+    <section id="view-gunsmith" class="view">
+      <div id="gunsmith-canvas-wrap" class="gunsmith-canvas-wrap"></div>
+      <div id="gunsmith-ui" class="gunsmith-ui"></div>
+    </section>
+
+    <!-- View: In-Game FPS -->
+    <section id="view-game" class="view">
+      <div id="fps-canvas-wrap" class="fps-canvas-wrap"></div>
+      <div id="hud-root" class="hud-root hud-cod"></div>
+      <div id="pause-overlay" class="modal-overlay hidden"></div>
+      <div id="end-overlay" class="modal-overlay hidden"></div>
+      <div id="scoreboard-overlay" class="scoreboard-overlay hidden"></div>
+      <div id="weapon-wheel-overlay" class="weapon-wheel-overlay hidden"></div>
+    </section>
+
+    <!-- View: Settings -->
+    <section id="view-settings" class="view"></section>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

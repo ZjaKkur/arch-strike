@@ -1,0 +1,22 @@
+#!/usr/bin/python3
+"""Executable launcher for Arch Strike Version 1 on Arch Linux."""
+
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+CANDIDATES = [
+    HERE.parent / "arch",
+    HERE.parent / "share" / "arch-strike",
+    Path("/usr/share/arch-strike"),
+]
+
+for path in CANDIDATES:
+    if (path / "arch_strike_arch").is_dir():
+        sys.path.insert(0, str(path))
+        break
+
+from arch_strike_arch.main import main  # noqa: E402
+
+if __name__ == "__main__":
+    raise SystemExit(main())

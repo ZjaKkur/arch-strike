@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Arch Strike Version 1
+GenericName=3D Tactical FPS
+GenericName[es]=Shooter FPS 3D
+Comment=Native Arch Linux 3D FPS with 44 customizable weapons, 7 modes, 6 CS/CoD maps and multi-theme HUD (CoD, GTA IV, GTA V)
+Comment[es]=FPS 3D nativo con 44 armas personalizables, 7 modos, 6 mapas CS/CoD y HUD multi-tema (CoD, GTA IV, GTA V)
+Exec=arch-strike
+Icon=arch-strike
+Terminal=false
+Categories=Game;ActionGame;Shooter;
+Keywords=fps;shooter;krunker;cod;cs;zombies;battle royale;arch;
+StartupNotify=true
+StartupWMClass=arch-strike
+Actions=Performance;Fullscreen;
+
+[Desktop Action Performance]
+Name=Performance Mode (ThinkPad T420)
+Name[es]=Modo Rendimiento (ThinkPad T420)
+Exec=arch-strike --performance
+
+[Desktop Action Fullscreen]
+Name=Start Fullscreen
+Name[es]=Iniciar en Pantalla Completa
+Exec=arch-strike --fullscreen

@@ -1,0 +1,479 @@
+// Sistema de combate: raycast balístico con headshots, perdigones, FMJ, fuego incendiario,
+// trazadores, impactos, cuerpo a cuerpo, y física 3D de granadas/molotov/flash/humo/semtex/stim.
+import * as THREE from 'three';
+import { audio } from '../audio/audioEngine.js';
+
+export class CombatSystem {
+  constructor(scene, mapData) {
+    this.scene = scene;
+    this.mapData = mapData;
+    this.tracers = [];
+    this.impacts = [];
+    this.projectiles = [];
+    this.fireZones = [];
+    this.smokeZones = [];
+  }
+
+  hasLineOfSight(a, b, checkSmoke = true) {
+    const start = new THREE.Vector3(a.x, a.y + 1.45, a.z);
+    const end = new THREE.Vector3(b.x, b.y + 1.35, b.z);
+    const dir = new THREE.Vector3().subVectors(end, start);
+    const maxLen = dir.length();
+    if (maxLen < 0.2) return true;
+    dir.normalize();
+
+    // Wall check
+    for (const c of this.mapData.colliders) {
+      const hitT = rayIntersectAABB(start, dir, c);
+      if (hitT !== null && hitT > 0 && hitT < maxLen - 0.1) return false;
+    }
+
+    // Smoke cloud check
+    if (checkSmoke) {
+      for (const s of this.smokeZones) {
+        if (raySphereDist(start, dir, maxLen, s.pos, s.radius * 0.85)) return false;
+      }
+    }
+    return true;
+  }
+
+  spawnTracer(from, to, color = '#fde68a', dur = 0.08) {
+    const dist = from.distanceTo(to);
+    if (dist < 0.5) return;
+    const geo = new THREE.CylinderGeometry(0.018, 0.018, dist, 4);
+    geo.rotateX(Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(from).lerp(to, 0.5);
+    mesh.lookAt(to);
+    this.scene.add(mesh);
+    this.tracers.push({ mesh, life: dur, maxLife: dur });
+  }
+
+  spawnImpact(pos, color = '#fbbf24', size = 0.16) {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(size, size, size),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 })
+    );
+    mesh.position.copy(pos);
+    this.scene.add(mesh);
+    this.impacts.push({ mesh, life: 0.22, maxLife: 0.22 });
+  }
+
+  fireWeapon({ origin, direction, stats, weaponDef, muzzleWorld, bots, isAds, moving, onHitBot }) {
+    const pellets = stats.pellets || 1;
+    const baseSpread = (100 - stats.accuracy) * 0.0009;
+    const spread = baseSpread * (isAds ? 0.22 : 1.0) * (moving ? 1.35 : 0.9) * (stats.hasLaser ? 0.72 : 1.0);
+    let anyHit = false;
+    let anyHeadshot = false;
+    let anyKill = false;
+
+    for (let p = 0; p < pellets; p++) {
+      const dir = direction.clone();
+      dir.x += (Math.random() - 0.5) * spread * 2;
+      dir.y += (Math.random() - 0.5) * spread * 2;
+      dir.z += (Math.random() - 0.5) * spread * 2;
+      dir.normalize();
+
+      // Check closest wall (allow 1 penetrable wood crate if FMJ)
+      let wallDist = stats.range;
+      let hitPenetrable = false;
+      for (const c of this.mapData.colliders) {
+        const t = rayIntersectAABB(origin, dir, c);
+        if (t !== null && t > 0.15 && t < wallDist) {
+          if (c.penetrable && stats.hasFMJ && !hitPenetrable) {
+            hitPenetrable = true;
+            continue;
+          }
+          wallDist = t;
+        }
+      }
+
+      // Check bots along ray
+      let bestBot = null;
+      let bestT = wallDist;
+      let bestHead = false;
+      for (const b of bots) {
+        if (!b.alive) continue;
+        if (b.team === 'blue' && !b.isZombie && !b.ffaEnemy) continue;
+        // Cylinder-ish check + head check
+        const hit = rayIntersectBot(origin, dir, b, bestT);
+        if (hit) {
+          bestBot = b;
+          bestT = hit.t;
+          bestHead = hit.headshot;
+        }
+      }
+
+      const endPoint = origin.clone().addScaledVector(dir, bestT);
+      const tStart = muzzleWorld || origin.clone().addScaledVector(dir, 0.7);
+      this.spawnTracer(tStart, endPoint, stats.tracerColor || '#fde68a', 0.075);
+
+      if (bestBot) {
+        anyHit = true;
+        if (bestHead) anyHeadshot = true;
+        // Distance damage dropoff
+        const falloff = bestT > stats.range * 0.6
+          ? Math.max(0.55, 1 - (bestT - stats.range * 0.6) / (stats.range * 0.9))
+          : 1.0;
+        const penMult = hitPenetrable ? 0.75 : 1.0;
+        const dmg = Math.round(stats.damage * (bestHead ? stats.headshotMult : 1.0) * falloff * penMult);
+        if (stats.isIncendiary) {
+          bestBot.burnTimer = 3.2;
+          bestBot.burnTick = 0.25;
+        }
+        const killed = onHitBot(bestBot, dmg, bestHead, weaponDef.name);
+        if (killed) anyKill = true;
+        this.spawnImpact(endPoint, bestHead ? '#facc15' : '#ef4444', bestHead ? 0.22 : 0.16);
+      } else if (bestT < stats.range) {
+        this.spawnImpact(endPoint, '#cbd5e1', 0.13);
+      }
+    }
+
+    if (anyHit) {
+      audio.playHitmarker(anyHeadshot, anyKill);
+    }
+    return { anyHit, anyHeadshot, anyKill };
+  }
+
+  meleeAttack({ origin, direction, meleeDef, bots, onHitBot }) {
+    audio.playMelee();
+    const reach = meleeDef.stats.range || 3.1;
+    let best = null;
+    let bestD = reach;
+    for (const b of bots) {
+      if (!b.alive) continue;
+      if (b.team === 'blue' && !b.isZombie && !b.ffaEnemy) continue;
+      const to = new THREE.Vector3(b.pos.x - origin.x, (b.pos.y + 1.1) - origin.y, b.pos.z - origin.z);
+      const d = to.length();
+      if (d <= bestD && to.normalize().dot(direction) > 0.45) {
+        best = b;
+        bestD = d;
+      }
+    }
+    if (best) {
+      const killed = onHitBot(best, meleeDef.stats.damage, false, meleeDef.name);
+      audio.playHitmarker(false, killed);
+      this.spawnImpact(best.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), '#ef4444', 0.26);
+      return true;
+    }
+    return false;
+  }
+
+  throwEquipment(eqDef, origin, direction, ownerTeam = 'blue') {
+    if (eqDef.id === 'stim') {
+      audio.playStim();
+      return { instantHeal: eqDef.heal || 65, boostDuration: eqDef.boostDuration || 4 };
+    }
+
+    const speed = eqDef.id === 'throwing_knife' ? 32 : 20;
+    const geo = eqDef.id === 'throwing_knife'
+      ? new THREE.BoxGeometry(0.06, 0.08, 0.42)
+      : new THREE.SphereGeometry(0.16, 8, 8);
+    const mat = new THREE.MeshBasicMaterial({ color: eqDef.color || '#f59e0b' });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(origin).addScaledVector(direction, 0.7);
+    this.scene.add(mesh);
+
+    const vel = direction.clone().multiplyScalar(speed);
+    vel.y += eqDef.id === 'throwing_knife' ? 1.5 : 4.2;
+
+    this.projectiles.push({
+      eqDef,
+      mesh,
+      pos: mesh.position.clone(),
+      vel,
+      ownerTeam,
+      fuse: eqDef.fuse ?? 1.8,
+      stuck: false,
+      age: 0,
+    });
+    return { thrown: true };
+  }
+
+  createFireZone(pos, radius, duration) {
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius * 1.05, 0.35, 16),
+      new THREE.MeshBasicMaterial({ color: '#f97316', transparent: true, opacity: 0.62 })
+    );
+    mesh.position.set(pos.x, pos.y + 0.18, pos.z);
+    this.scene.add(mesh);
+    this.fireZones.push({ mesh, pos: pos.clone(), radius, life: duration, tick: 0.2 });
+    audio.playMolotov();
+  }
+
+  createSmokeZone(pos, radius, duration) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({ color: '#cbd5e1', transparent: true, opacity: 0.78, depthWrite: false });
+    for (let i = 0; i < 6; i++) {
+      const s = new THREE.Mesh(new THREE.SphereGeometry(radius * (0.48 + (i % 2) * 0.16), 8, 8), mat);
+      const ang = (i / 6) * Math.PI * 2;
+      s.position.set(Math.cos(ang) * radius * 0.32, 1.8 + (i % 3) * 0.9, Math.sin(ang) * radius * 0.32);
+      g.add(s);
+    }
+    g.position.copy(pos);
+    this.scene.add(g);
+    this.smokeZones.push({ mesh: g, pos: pos.clone(), radius, life: duration });
+  }
+
+  spawnExplosionFx(pos, radius, color = '#f97316') {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(radius * 0.65, 12, 10),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.82 })
+    );
+    mesh.position.copy(pos);
+    this.scene.add(mesh);
+    this.impacts.push({ mesh, life: 0.35, maxLife: 0.35, expand: true });
+    audio.playExplosion();
+  }
+
+  update(dt, { bots, player, onHitBot, onPlayerDamage }) {
+    // Update tracers
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const t = this.tracers[i];
+      t.life -= dt;
+      if (t.life <= 0) {
+        this.scene.remove(t.mesh);
+        t.mesh.geometry.dispose();
+        t.mesh.material.dispose();
+        this.tracers.splice(i, 1);
+      } else {
+        t.mesh.material.opacity = (t.life / t.maxLife) * 0.85;
+      }
+    }
+
+    // Update impact flashes
+    for (let i = this.impacts.length - 1; i >= 0; i--) {
+      const im = this.impacts[i];
+      im.life -= dt;
+      if (im.life <= 0) {
+        this.scene.remove(im.mesh);
+        im.mesh.geometry.dispose();
+        im.mesh.material.dispose();
+        this.impacts.splice(i, 1);
+      } else {
+        const ratio = im.life / im.maxLife;
+        im.mesh.material.opacity = ratio * 0.85;
+        if (im.expand) im.mesh.scale.setScalar(1 + (1 - ratio) * 1.4);
+      }
+    }
+
+    // Update thrown projectiles
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.age += dt;
+      p.fuse -= dt;
+
+      if (!p.stuck) {
+        p.vel.y -= 20 * dt;
+        const prev = p.pos.clone();
+        p.pos.addScaledVector(p.vel, dt);
+        if (p.eqDef.id === 'throwing_knife') {
+          p.mesh.lookAt(p.pos.clone().add(p.vel));
+        }
+
+        // Check direct bot hit for throwing knife or semtex
+        for (const b of bots) {
+          if (!b.alive) continue;
+          if (b.team === p.ownerTeam && !b.isZombie) continue;
+          const d = Math.hypot(p.pos.x - b.pos.x, p.pos.z - b.pos.z);
+          if (d < b.radius + 0.35 && p.pos.y >= b.pos.y && p.pos.y <= b.pos.y + b.height) {
+            if (p.eqDef.id === 'throwing_knife') {
+              const killed = onHitBot(b, p.eqDef.damage, true, p.eqDef.name);
+              audio.playHitmarker(true, killed);
+              p.fuse = -1;
+              break;
+            } else if (p.eqDef.id === 'semtex') {
+              p.stuck = true;
+              p.vel.set(0, 0, 0);
+              break;
+            }
+          }
+        }
+
+        // Floor / wall bounce
+        if (p.pos.y <= 0.16) {
+          p.pos.y = 0.16;
+          if (p.eqDef.id === 'molotov' || p.eqDef.id === 'throwing_knife') {
+            p.fuse = -1;
+          } else if (p.eqDef.id === 'semtex') {
+            p.stuck = true;
+            p.vel.set(0, 0, 0);
+          } else {
+            p.vel.y *= -0.45;
+            p.vel.x *= 0.65;
+            p.vel.z *= 0.65;
+          }
+        } else {
+          for (const c of this.mapData.colliders) {
+            if (p.pos.x > c.minX && p.pos.x < c.maxX && p.pos.z > c.minZ && p.pos.z < c.maxZ && p.pos.y > c.minY && p.pos.y < c.maxY) {
+              if (p.eqDef.id === 'molotov' || p.eqDef.id === 'throwing_knife') {
+                p.fuse = -1;
+              } else if (p.eqDef.id === 'semtex') {
+                p.stuck = true;
+                p.vel.set(0, 0, 0);
+              } else {
+                p.pos.copy(prev);
+                p.vel.x *= -0.4;
+                p.vel.z *= -0.4;
+              }
+              break;
+            }
+          }
+        }
+        p.mesh.position.copy(p.pos);
+      }
+
+      if (p.fuse <= 0 || p.age > 6) {
+        this.detonateProjectile(p, { bots, player, onHitBot, onPlayerDamage });
+        this.scene.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        p.mesh.material.dispose();
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    // Update Molotov fire zones
+    for (let i = this.fireZones.length - 1; i >= 0; i--) {
+      const f = this.fireZones[i];
+      f.life -= dt;
+      f.tick -= dt;
+      f.mesh.material.opacity = 0.45 + Math.sin(f.life * 14) * 0.16;
+      if (f.tick <= 0) {
+        f.tick = 0.45;
+        for (const b of bots) {
+          if (!b.alive) continue;
+          if (Math.hypot(b.pos.x - f.pos.x, b.pos.z - f.pos.z) <= f.radius) {
+            b.burnTimer = 2.0;
+            onHitBot(b, 20, false, 'Incendiaria');
+          }
+        }
+      }
+      if (f.life <= 0) {
+        this.scene.remove(f.mesh);
+        f.mesh.geometry.dispose();
+        f.mesh.material.dispose();
+        this.fireZones.splice(i, 1);
+      }
+    }
+
+    // Update Smoke zones
+    for (let i = this.smokeZones.length - 1; i >= 0; i--) {
+      const s = this.smokeZones[i];
+      s.life -= dt;
+      if (s.life < 1.5) {
+        s.mesh.traverse((o) => { if (o.material) o.material.opacity = Math.max(0, (s.life / 1.5) * 0.78); });
+      }
+      if (s.life <= 0) {
+        this.scene.remove(s.mesh);
+        this.smokeZones.splice(i, 1);
+      }
+    }
+  }
+
+  detonateProjectile(p, { bots, player, onHitBot, onPlayerDamage }) {
+    const eq = p.eqDef;
+    if (eq.id === 'throwing_knife') return;
+    if (eq.id === 'molotov') {
+      this.createFireZone(p.pos, eq.radius, eq.duration || 6);
+      return;
+    }
+    if (eq.id === 'smoke') {
+      this.createSmokeZone(p.pos, eq.radius, eq.duration || 9);
+      return;
+    }
+    if (eq.id === 'flashbang') {
+      audio.playFlashbang();
+      this.spawnExplosionFx(p.pos, 4.5, '#f8fafc');
+      for (const b of bots) {
+        if (!b.alive) continue;
+        if (Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) <= eq.radius) {
+          b.flashTimer = 3.2;
+        }
+      }
+      const pd = player.pos.distanceTo(p.pos);
+      if (pd < eq.radius) {
+        player.flashIntensity = Math.min(1, (1 - pd / eq.radius) * 0.95);
+      }
+      return;
+    }
+    if (eq.id === 'stun') {
+      this.spawnExplosionFx(p.pos, 6.0, '#38bdf8');
+      for (const b of bots) {
+        if (!b.alive) continue;
+        if (Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) <= eq.radius) {
+          b.stunTimer = 3.5;
+          onHitBot(b, eq.damage, false, eq.name);
+        }
+      }
+      return;
+    }
+
+    // Explosive (F1 Frag, Semtex)
+    this.spawnExplosionFx(p.pos, eq.radius, eq.id === 'semtex' ? '#facc15' : '#f97316');
+    for (const b of bots) {
+      if (!b.alive) continue;
+      if (b.team === p.ownerTeam && !b.isZombie) continue;
+      const d = Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z);
+      if (d <= eq.radius) {
+        const dmg = Math.round(eq.damage * (1 - d / (eq.radius * 1.15)));
+        onHitBot(b, Math.max(15, dmg), false, eq.name);
+      }
+    }
+    // Mild self-damage if standing right on grenade
+    const pd = player.pos.distanceTo(p.pos);
+    if (pd < eq.radius * 0.65 && onPlayerDamage) {
+      onPlayerDamage(Math.round(eq.damage * 0.25 * (1 - pd / eq.radius)), p.pos);
+    }
+  }
+
+  clearAll() {
+    for (const list of [this.tracers, this.impacts, this.projectiles, this.fireZones, this.smokeZones]) {
+      for (const it of list) {
+        if (it.mesh) this.scene.remove(it.mesh);
+      }
+      list.length = 0;
+    }
+  }
+}
+
+function rayIntersectAABB(origin, dir, c) {
+  let tmin = -Infinity;
+  let tmax = Infinity;
+  const axes = [['x', 'minX', 'maxX'], ['y', 'minY', 'maxY'], ['z', 'minZ', 'maxZ']];
+  for (const [a, mn, mx] of axes) {
+    if (Math.abs(dir[a]) < 1e-6) {
+      if (origin[a] < c[mn] || origin[a] > c[mx]) return null;
+    } else {
+      let t1 = (c[mn] - origin[a]) / dir[a];
+      let t2 = (c[mx] - origin[a]) / dir[a];
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) return null;
+    }
+  }
+  return tmin >= 0 ? tmin : tmax >= 0 ? tmax : null;
+}
+
+function rayIntersectBot(origin, dir, bot, maxT) {
+  const r = bot.radius * 1.12;
+  const c = {
+    minX: bot.pos.x - r, maxX: bot.pos.x + r,
+    minY: bot.pos.y, maxY: bot.pos.y + bot.height * 1.05,
+    minZ: bot.pos.z - r, maxZ: bot.pos.z + r,
+  };
+  const t = rayIntersectAABB(origin, dir, c);
+  if (t === null || t > maxT) return null;
+  const hy = origin.y + dir.y * t;
+  const headshot = hy >= bot.pos.y + bot.height * 0.78;
+  return { t, headshot };
+}
+
+function raySphereDist(origin, dir, maxLen, center, radius) {
+  const oc = new THREE.Vector3().subVectors(center, origin);
+  const proj = oc.dot(dir);
+  if (proj < 0 || proj > maxLen) return false;
+  const closest = origin.clone().addScaledVector(dir, proj);
+  return closest.distanceTo(center) <= radius;
+}

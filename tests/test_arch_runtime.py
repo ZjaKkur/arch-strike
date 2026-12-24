@@ -1,0 +1,90 @@
+"""Unit tests for Arch Strike Version 1 Arch Linux runtime (CLI, HTTP 206 Range server, XDG paths)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from arch_strike_arch import APP_ID, APP_TITLE, HUD_IDS, MAP_IDS, MODE_IDS
+from arch_strike_arch.main import build_launch_url, build_parser
+from arch_strike_arch.server import LocalAssetServer
+from arch_strike_arch.storage import get_cache_dir, get_data_dir
+
+
+class TestArchRuntime(unittest.TestCase):
+    def test_cli_url_builder(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args([
+            "--performance",
+            "--mode", "zombies",
+            "--map", "nuketown_2099",
+            "--hud", "gta5",
+            "--zbots", "2",
+            "--quick-play",
+            "--mute",
+        ])
+        url = build_launch_url("http://127.0.0.1:9999", args)
+        self.assertIn("perf=performance", url)
+        self.assertIn("mode=zombies", url)
+        self.assertIn("map=nuketown_2099", url)
+        self.assertIn("hud=gta5", url)
+        self.assertIn("zbots=2", url)
+        self.assertIn("quickplay=1", url)
+        self.assertIn("mute=1", url)
+
+    def test_catalog_constants(self) -> None:
+        self.assertEqual(APP_ID, "arch-strike")
+        self.assertEqual(APP_TITLE, "Arch Strike Version 1")
+        self.assertEqual(len(MODE_IDS), 7)
+        self.assertEqual(len(MAP_IDS), 6)
+        self.assertEqual(HUD_IDS, ["cod", "gta4", "gta5", "krunker"])
+
+    def test_xdg_paths(self) -> None:
+        old_d = os.environ.get("XDG_DATA_HOME")
+        old_c = os.environ.get("XDG_CACHE_HOME")
+        try:
+            os.environ["XDG_DATA_HOME"] = "/tmp/as-data"
+            os.environ["XDG_CACHE_HOME"] = "/tmp/as-cache"
+            self.assertEqual(get_data_dir(), Path("/tmp/as-data/arch-strike"))
+            self.assertEqual(get_cache_dir(), Path("/tmp/as-cache/arch-strike"))
+        finally:
+            if old_d is None: os.environ.pop("XDG_DATA_HOME", None)
+            else: os.environ["XDG_DATA_HOME"] = old_d
+            if old_c is None: os.environ.pop("XDG_CACHE_HOME", None)
+            else: os.environ["XDG_CACHE_HOME"] = old_c
+
+    def test_http_server_range_and_security(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "index.html").write_text("<html>arch-strike-ok</html>", encoding="utf-8")
+            (root / "data.bin").write_bytes(b"0123456789ABCDEF")
+
+            with LocalAssetServer(root) as srv:
+                # 200 OK
+                with urlopen(f"{srv.base_url}/") as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn(b"arch-strike-ok", resp.read())
+
+                # 206 Partial Content
+                req = Request(f"{srv.base_url}/data.bin", headers={"Range": "bytes=4-7"})
+                with urlopen(req) as resp:
+                    self.assertEqual(resp.status, 206)
+                    self.assertEqual(resp.read(), b"4567")
+
+                # 404 Not Found
+                with self.assertRaises(HTTPError) as ctx404:
+                    urlopen(f"{srv.base_url}/missing.js")
+                self.assertEqual(ctx404.exception.code, 404)
+
+                # 403 Path traversal blocked
+                with self.assertRaises(HTTPError) as ctx403:
+                    urlopen(f"{srv.base_url}/../etc/passwd")
+                self.assertEqual(ctx403.exception.code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

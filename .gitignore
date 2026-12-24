@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.pkg.tar.zst
+*.log
+__pycache__/
+*.pyc
+.DS_Store
+src_pkg/
+pkg/
+.tmp-verify/

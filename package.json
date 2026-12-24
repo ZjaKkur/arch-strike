@@ -1,0 +1,17 @@
+{
+  "name": "arch-strike",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Arch Strike Version 1 — FPS 3D estilo Krunker.io / Combat Arena para Arch Linux con 44 armas 100% personalizables, 7 modos, 6 mapas CS/CoD y HUD multi-tema (CoD, GTA IV, GTA V, Krunker)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
