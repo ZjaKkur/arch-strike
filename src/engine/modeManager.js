@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { audio } from '../audio/audioEngine.js';
 import { WEAPON_CATALOG } from '../weapons/weaponCatalog.js';
+import { disposeObject3D } from '../utils/dispose3d.js';
 
 export class ModeManager {
   constructor(modeId, mapData, scene, options = {}) {
@@ -18,6 +19,7 @@ export class ModeManager {
     this.streak = 0;
     this.streakReady = { uav: false, mortar_drone: false, ac130: false };
     this.uavActiveTimer = 0;
+    this.scheduledStrikes = [];
     this.matchTimeLeft = options.timeLimit || 480;
     this.matchEnded = false;
     this.winner = null; // 'blue' | 'red' | 'player' | 'defeat'
@@ -77,13 +79,35 @@ export class ModeManager {
           new THREE.BoxGeometry(1.4, 0.9, 0.1),
           new THREE.MeshBasicMaterial({ color: team === 'blue' ? '#38bdf8' : '#ef4444' })
         );
-        cloth.position.set(0.75, 1.5, 0);
+        cloth.position.set(0.75, 2.8, 0);
+        const baseRing = new THREE.Mesh(
+          new THREE.RingGeometry(1.6, 2.0, 24),
+          new THREE.MeshBasicMaterial({
+            color: team === 'blue' ? '#38bdf8' : '#ef4444',
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.55,
+          })
+        );
+        baseRing.rotation.x = -Math.PI / 2;
+        baseRing.position.set(home.x, home.y + 0.06, home.z);
+        this.scene.add(baseRing);
+
         const g = new THREE.Group();
         pole.position.y = 2.1;
         g.add(pole, cloth);
         g.position.copy(home);
         this.scene.add(g);
-        this.flags[team] = { team, home, pos: home.clone(), carrier: null, mesh: g, atHome: true };
+        this.flags[team] = {
+          team,
+          home,
+          pos: home.clone(),
+          carrier: null, // 'player' | BotEntity | null
+          mesh: g,
+          baseRing,
+          atHome: true,
+          returnTimer: 0,
+        };
       }
     } else if (this.modeId === 'battle_royale') {
       const startR = this.mapData.halfSize * 0.95;
@@ -143,7 +167,9 @@ export class ModeManager {
     }
   }
 
-  onKill({ killerIsPlayer, victimBot, victimIsPlayer }) {
+  onKill({ killerIsPlayer, killerBot = null, victimBot, victimIsPlayer, victimPos = null }) {
+    if (this.matchEnded) return;
+
     if (killerIsPlayer && victimBot) {
       this.playerKills += 1;
       this.streak += 1;
@@ -170,6 +196,8 @@ export class ModeManager {
         else if (victimBot.team === 'blue') this.scores.red += 1;
         if (this.scores.blue >= 50) this.endMatch('blue');
         if (this.scores.red >= 50) this.endMatch('red');
+      } else if (this.modeId === 'ffa') {
+        if (killerBot && killerBot.kills >= 25) this.endMatch('defeat');
       } else if (this.modeId === 'kill_confirmed') {
         this.spawnDogtag(victimBot.pos, victimBot.team === 'red' ? 'enemy' : 'ally');
       }
@@ -179,8 +207,10 @@ export class ModeManager {
       if (this.modeId === 'tdm') {
         this.scores.red += 1;
         if (this.scores.red >= 50) this.endMatch('red');
+      } else if (this.modeId === 'ffa') {
+        if (killerBot && killerBot.kills >= 25) this.endMatch('defeat');
       } else if (this.modeId === 'kill_confirmed') {
-        this.spawnDogtag(victimBot?.pos || new THREE.Vector3(), 'ally');
+        this.spawnDogtag(victimPos || victimBot?.pos || new THREE.Vector3(), 'ally');
       } else if (this.modeId === 'battle_royale') {
         this.endMatch('defeat');
       } else if (this.modeId === 'zombies') {
@@ -217,8 +247,8 @@ export class ModeManager {
     this.powerups.push({ ...t, mesh, pos: pos.clone(), life: 20 });
   }
 
-  activateStreak(streakId, { bots, combat, onKillBot, onNotify }) {
-    if (!this.streakReady[streakId]) return false;
+  activateStreak(streakId, { bots, onKillBot, onNotify }) {
+    if (!this.streakReady[streakId] || this.matchEnded) return false;
     this.streakReady[streakId] = false;
     if (streakId === 'uav') {
       this.uavActiveTimer = 18;
@@ -227,27 +257,25 @@ export class ModeManager {
     } else if (streakId === 'mortar_drone') {
       onNotify('DRON DE MORTERO EN CAMINO');
       const enemies = bots.filter((b) => b.alive && (b.team === 'red' || b.isZombie || b.ffaEnemy));
-      const target = enemies[0]?.pos || new THREE.Vector3(0, 0, 0);
+      const target = (enemies[0]?.pos || new THREE.Vector3(0, 0, 0)).clone();
       for (let i = 0; i < 5; i++) {
-        setTimeout(() => {
-          if (this.matchEnded) return;
-          const p = target.clone().add(new THREE.Vector3((Math.random() - 0.5) * 14, 0.3, (Math.random() - 0.5) * 14));
-          combat.spawnExplosionFx(p, 8, '#f97316');
-          for (const b of bots) {
-            if (!b.alive || (b.team === 'blue' && !b.isZombie)) continue;
-            if (b.pos.distanceTo(p) < 10) onKillBot(b, 140, false, 'Dron de Mortero');
-          }
-        }, i * 380);
+        this.scheduledStrikes.push({
+          delay: i * 0.38,
+          kind: 'mortar',
+          center: target,
+          onKillBot,
+        });
       }
     } else if (streakId === 'ac130') {
       onNotify('AC-130 EN EL AIRE — FUEGO A DISCRECIÓN');
       const enemies = bots.filter((b) => b.alive && (b.team === 'red' || b.isZombie || b.ffaEnemy));
       enemies.slice(0, 8).forEach((b, idx) => {
-        setTimeout(() => {
-          if (this.matchEnded || !b.alive) return;
-          combat.spawnExplosionFx(b.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 9, '#facc15');
-          onKillBot(b, 260, false, 'AC-130');
-        }, idx * 420);
+        this.scheduledStrikes.push({
+          delay: idx * 0.42,
+          kind: 'ac130',
+          targetBot: b,
+          onKillBot,
+        });
       });
     }
     return true;
@@ -259,9 +287,20 @@ export class ModeManager {
       return { x: target.x + (Math.random() - 0.5) * 3, z: target.z + (Math.random() - 0.5) * 3 };
     }
     if (this.modeId === 'ctf' && this.flags.blue && this.flags.red) {
-      const enemyTeam = bot.team === 'blue' ? 'red' : 'blue';
-      if (bot.carryingFlag) return { x: this.flags[bot.team].home.x, z: this.flags[bot.team].home.z };
-      return { x: this.flags[enemyTeam].pos.x, z: this.flags[enemyTeam].pos.z };
+      const myTeam = bot.team === 'blue' ? 'blue' : 'red';
+      const enemyTeam = myTeam === 'blue' ? 'red' : 'blue';
+      const myFlag = this.flags[myTeam];
+      const enemyFlag = this.flags[enemyTeam];
+      if (bot.carryingFlag) {
+        return { x: myFlag.home.x, z: myFlag.home.z };
+      }
+      if (!myFlag.atHome && !myFlag.carrier) {
+        return { x: myFlag.pos.x, z: myFlag.pos.z };
+      }
+      if (!enemyFlag.carrier) {
+        return { x: enemyFlag.pos.x, z: enemyFlag.pos.z };
+      }
+      return { x: myFlag.home.x, z: myFlag.home.z };
     }
     if (this.modeId === 'kill_confirmed' && this.dogtags.length) {
       const tag = this.dogtags[0];
@@ -274,18 +313,43 @@ export class ModeManager {
     return null;
   }
 
-  update(dt, { player, bots, combat, onNotify, onEquipLoot, onPowerup, onSpawnZombie, onInteract }) {
+  update(dt, { player, bots, combat, onNotify, onEquipLoot, onPowerup, onSpawnZombie }) {
     if (this.matchEnded) return;
 
     this.uavActiveTimer = Math.max(0, this.uavActiveTimer - dt);
     this.instaKillTimer = Math.max(0, this.instaKillTimer - dt);
     this.doublePointsTimer = Math.max(0, this.doublePointsTimer - dt);
 
+    // Pause-aware scheduled killstreak strikes
+    for (let i = this.scheduledStrikes.length - 1; i >= 0; i--) {
+      const st = this.scheduledStrikes[i];
+      st.delay -= dt;
+      if (st.delay <= 0) {
+        this.scheduledStrikes.splice(i, 1);
+        if (st.kind === 'mortar') {
+          const p = st.center.clone().add(new THREE.Vector3((Math.random() - 0.5) * 14, 0.3, (Math.random() - 0.5) * 14));
+          combat.spawnExplosionFx(p, 8, '#f97316');
+          for (const b of bots) {
+            if (!b.alive || (b.team === 'blue' && !b.isZombie && !b.ffaEnemy)) continue;
+            if (b.pos.distanceTo(p) < 10) st.onKillBot(b, 140, false, 'Dron de Mortero');
+          }
+        } else if (st.kind === 'ac130' && st.targetBot?.alive) {
+          combat.spawnExplosionFx(st.targetBot.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 9, '#facc15');
+          st.onKillBot(st.targetBot, 260, false, 'AC-130');
+        }
+      }
+    }
+    if (this.matchEnded) return;
+
     if (this.modeId !== 'zombies' && this.modeId !== 'battle_royale') {
       this.matchTimeLeft = Math.max(0, this.matchTimeLeft - dt);
       if (this.matchTimeLeft <= 0) {
-        if (this.modeId === 'ffa') this.endMatch('player');
-        else this.endMatch(this.scores.blue >= this.scores.red ? 'blue' : 'red');
+        if (this.modeId === 'ffa') {
+          const topBotKills = bots.reduce((mx, b) => Math.max(mx, b.kills || 0), 0);
+          this.endMatch(this.playerKills >= topBotKills ? 'player' : 'defeat');
+        } else {
+          this.endMatch(this.scores.blue >= this.scores.red ? 'blue' : 'red');
+        }
         return;
       }
     }
@@ -316,34 +380,117 @@ export class ModeManager {
       if (this.scores.red >= 200) this.endMatch('red');
     }
 
-    // CTF tick
+    // CTF tick (full player + bot steal, drop, return, and capture!)
     if (this.modeId === 'ctf' && this.flags.blue && this.flags.red) {
       const fB = this.flags.blue;
       const fR = this.flags.red;
-      // Player picks up red flag
+
+      // 1) Handle carrier deaths (drop flag on ground where carrier died)
+      if (fR.carrier === 'player' && !player.alive) {
+        fR.carrier = null;
+        fR.pos.set(player.pos.x, player.pos.y, player.pos.z);
+        fR.returnTimer = 18;
+        onNotify('SOLTASTE LA BANDERA ENEMIGA');
+      }
+      for (const fl of [fB, fR]) {
+        if (fl.carrier && fl.carrier !== 'player' && !fl.carrier.alive) {
+          const deadBot = fl.carrier;
+          deadBot.carryingFlag = null;
+          fl.carrier = null;
+          fl.pos.set(deadBot.pos.x, deadBot.pos.y, deadBot.pos.z);
+          fl.returnTimer = 18;
+          onNotify(fl.team === 'blue' ? 'BANDERA ALIADA SUELTA' : 'BANDERA ENEMIGA SUELTA');
+        }
+      }
+
+      // 2) Auto-return timer for dropped flags & touch-return by teammates
+      for (const fl of [fB, fR]) {
+        if (!fl.atHome && !fl.carrier) {
+          fl.returnTimer -= dt;
+          let returned = fl.returnTimer <= 0;
+          if (!returned && fl.team === 'blue' && player.alive && player.pos.distanceTo(fl.pos) < 2.6) {
+            returned = true;
+            this.playerScore += 50;
+          }
+          if (!returned) {
+            for (const b of bots) {
+              if (b.alive && b.team === fl.team && b.pos.distanceTo(fl.pos) < 2.4) {
+                returned = true;
+                break;
+              }
+            }
+          }
+          if (returned) {
+            fl.pos.copy(fl.home);
+            fl.atHome = true;
+            fl.returnTimer = 0;
+            audio.playPickup();
+            onNotify(fl.team === 'blue' ? '¡BANDERA ALIADA RECUPERADA!' : 'BANDERA ENEMIGA REGRESÓ A SU BASE');
+          }
+        }
+      }
+
+      // 3) Pickups (player & bots)
       if (player.alive && !fR.carrier && player.pos.distanceTo(fR.pos) < 2.6) {
         fR.carrier = 'player';
         fR.atHome = false;
+        audio.playPickup();
         onNotify('¡TIENES LA BANDERA ENEMIGA! Llévala a tu base.');
       }
-      // Player returns blue flag or scores
-      if (player.alive && fR.carrier === 'player') {
-        fR.pos.copy(player.pos).add(new THREE.Vector3(0, 1.5, 0));
+      for (const b of bots) {
+        if (!b.alive || b.carryingFlag) continue;
+        const targetFlag = b.team === 'blue' ? fR : fB;
+        if (!targetFlag.carrier && b.pos.distanceTo(targetFlag.pos) < 2.4) {
+          targetFlag.carrier = b;
+          targetFlag.atHome = false;
+          b.carryingFlag = targetFlag.team;
+          onNotify(b.team === 'blue' ? `${b.name} TOMÓ LA BANDERA ENEMIGA` : `¡ALERTA! ${b.name} ROBÓ NUESTRA BANDERA`);
+        }
+      }
+
+      // 4) Follow carriers & check captures at home base
+      if (fR.carrier === 'player' && player.alive) {
+        fR.pos.set(player.pos.x, player.pos.y + 1.4, player.pos.z);
         if (player.pos.distanceTo(fB.home) < 3.4) {
           this.scores.blue += 1;
+          this.playerScore += 250;
           fR.carrier = null;
           fR.atHome = true;
           fR.pos.copy(fR.home);
           audio.playPickup();
-          onNotify('¡BANDERA CAPTURADA! (+1)');
+          onNotify('¡BANDERA CAPTURADA! (+1 AZUL)');
+          if (this.scores.blue >= 3) this.endMatch('blue');
+        }
+      } else if (fR.carrier && fR.carrier !== 'player' && fR.carrier.alive) {
+        const cb = fR.carrier;
+        fR.pos.set(cb.pos.x, cb.pos.y + 1.4, cb.pos.z);
+        if (cb.pos.distanceTo(fB.home) < 3.2) {
+          this.scores.blue += 1;
+          cb.carryingFlag = null;
+          fR.carrier = null;
+          fR.atHome = true;
+          fR.pos.copy(fR.home);
+          audio.playPickup();
+          onNotify(`${cb.name} CAPTURÓ LA BANDERA (+1 AZUL)`);
           if (this.scores.blue >= 3) this.endMatch('blue');
         }
       }
-      if (!player.alive && fR.carrier === 'player') {
-        fR.carrier = null;
-        fR.pos.copy(fR.home);
-        fR.atHome = true;
+
+      if (fB.carrier && fB.carrier !== 'player' && fB.carrier.alive) {
+        const cb = fB.carrier;
+        fB.pos.set(cb.pos.x, cb.pos.y + 1.4, cb.pos.z);
+        if (cb.pos.distanceTo(fR.home) < 3.2) {
+          this.scores.red += 1;
+          cb.carryingFlag = null;
+          fB.carrier = null;
+          fB.atHome = true;
+          fB.pos.copy(fB.home);
+          audio.playDamageTaken();
+          onNotify(`¡EL ENEMIGO CAPTURÓ NUESTRA BANDERA! (+1 ROJO)`);
+          if (this.scores.red >= 3) this.endMatch('red');
+        }
       }
+
       fB.mesh.position.copy(fB.pos);
       fR.mesh.position.copy(fR.pos);
     }
@@ -355,7 +502,7 @@ export class ModeManager {
         tag.life -= dt;
         tag.mesh.rotation.y += dt * 2.8;
         const picked = player.alive && player.pos.distanceTo(tag.pos) < 2.5;
-        let botPicked = false;
+        let botPicked = null;
         for (const b of bots) {
           if (b.alive && b.pos.distanceTo(tag.pos) < 2.0) { botPicked = b; break; }
         }
@@ -377,6 +524,7 @@ export class ModeManager {
         }
         if (tag.life <= 0) {
           this.scene.remove(tag.mesh);
+          disposeObject3D(tag.mesh);
           this.dogtags.splice(i, 1);
         }
       }
@@ -396,7 +544,9 @@ export class ModeManager {
         this.storm.tick = 0.8;
         const pd = Math.hypot(player.pos.x - this.storm.center.x, player.pos.z - this.storm.center.z);
         if (player.alive && pd > this.storm.radius) {
-          player.takeDamage(this.storm.damagePerSec, null, 1.0);
+          if (player.takeDamage(this.storm.damagePerSec, null, 1.0)) {
+            this.onKill({ victimIsPlayer: true, victimPos: player.pos });
+          }
         }
         for (const b of bots) {
           if (!b.alive) continue;
@@ -454,6 +604,7 @@ export class ModeManager {
         }
         if (pw.life <= 0) {
           this.scene.remove(pw.mesh);
+          disposeObject3D(pw.mesh);
           this.powerups.splice(i, 1);
         }
       }
@@ -474,16 +625,45 @@ export class ModeManager {
     if (this.matchEnded) return;
     this.matchEnded = true;
     this.winner = winner;
+    this.scheduledStrikes.length = 0;
   }
 
   dispose() {
-    for (const z of this.zones) { this.scene.remove(z.ring); this.scene.remove(z.beam); }
-    if (this.flags.blue) this.scene.remove(this.flags.blue.mesh);
-    if (this.flags.red) this.scene.remove(this.flags.red.mesh);
-    for (const t of this.dogtags) this.scene.remove(t.mesh);
-    if (this.storm) this.scene.remove(this.storm.mesh);
-    for (const lb of this.lootBoxes) this.scene.remove(lb.mesh);
-    for (const st of this.zombieStationMeshes) this.scene.remove(st.mesh);
-    for (const pw of this.powerups) this.scene.remove(pw.mesh);
+    this.scheduledStrikes.length = 0;
+    for (const z of this.zones) {
+      this.scene.remove(z.ring);
+      this.scene.remove(z.beam);
+      disposeObject3D(z.ring);
+      disposeObject3D(z.beam);
+    }
+    for (const fl of [this.flags.blue, this.flags.red]) {
+      if (!fl) continue;
+      this.scene.remove(fl.mesh);
+      disposeObject3D(fl.mesh);
+      if (fl.baseRing) {
+        this.scene.remove(fl.baseRing);
+        disposeObject3D(fl.baseRing);
+      }
+    }
+    for (const t of this.dogtags) {
+      this.scene.remove(t.mesh);
+      disposeObject3D(t.mesh);
+    }
+    if (this.storm) {
+      this.scene.remove(this.storm.mesh);
+      disposeObject3D(this.storm.mesh);
+    }
+    for (const lb of this.lootBoxes) {
+      this.scene.remove(lb.mesh);
+      disposeObject3D(lb.mesh);
+    }
+    for (const st of this.zombieStationMeshes) {
+      this.scene.remove(st.mesh);
+      disposeObject3D(st.mesh);
+    }
+    for (const pw of this.powerups) {
+      this.scene.remove(pw.mesh);
+      disposeObject3D(pw.mesh);
+    }
   }
 }

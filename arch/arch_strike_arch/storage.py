@@ -19,18 +19,31 @@ def get_cache_dir() -> Path:
     return Path(base) / APP_ID
 
 
+def get_webkit_data_dir() -> Path:
+    return get_data_dir() / "userdata"
+
+
 def ensure_runtime_dirs() -> tuple[Path, Path]:
-    data_dir = get_data_dir()
+    webkit_data_dir = get_webkit_data_dir()
     cache_dir = get_cache_dir()
-    data_dir.mkdir(parents=True, exist_ok=True)
+    webkit_data_dir.mkdir(parents=True, exist_ok=True)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    return data_dir, cache_dir
+    return webkit_data_dir, cache_dir
+
+
+PROTECTED_INSTALL_ENTRIES = {"app", "arch_strike_arch"}
 
 
 def reset_saved_data() -> None:
+    webkit_data_dir = get_webkit_data_dir()
+    if webkit_data_dir.exists():
+        shutil.rmtree(webkit_data_dir, ignore_errors=True)
+    # Clean legacy top-level WebKit entries while strictly preserving installed app/ and arch_strike_arch/
     data_dir = get_data_dir()
     if data_dir.exists():
         for child in data_dir.iterdir():
+            if child.name in PROTECTED_INSTALL_ENTRIES or child.name == "userdata":
+                continue
             if child.is_dir():
                 shutil.rmtree(child, ignore_errors=True)
             else:
@@ -38,4 +51,4 @@ def reset_saved_data() -> None:
                     child.unlink()
                 except OSError:
                     pass
-    data_dir.mkdir(parents=True, exist_ok=True)
+    webkit_data_dir.mkdir(parents=True, exist_ok=True)

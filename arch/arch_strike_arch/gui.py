@@ -161,7 +161,14 @@ def launch_gtk_window(
         print(f"[Arch Strike] Error cargando {failing_uri}: {error}", file=sys.stderr)
         return False
 
+    def _on_window_state(_widget, event) -> bool:
+        state["fullscreen"] = bool(
+            event.new_window_state & Gdk.WindowState.FULLSCREEN
+        )
+        return False
+
     window.connect("key-press-event", _on_key_press)
+    window.connect("window-state-event", _on_window_state)
     window.connect("destroy", Gtk.main_quit)
     webview.connect("load-failed", _on_load_failed)
 
@@ -193,8 +200,9 @@ def launch_browser_fallback(url: str, fullscreen: bool = False) -> int:
                 proc.terminate()
                 return 0
 
-    if shutil.which("firefox"):
-        proc = subprocess.Popen([shutil.which("firefox"), "--new-window", url])
+    ff_exe = shutil.which("firefox")
+    if ff_exe:
+        proc = subprocess.Popen([ff_exe, "--new-window", url])
         try:
             return proc.wait()
         except KeyboardInterrupt:

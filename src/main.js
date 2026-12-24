@@ -1,7 +1,8 @@
 // Orquestador principal SPA de Arch Strike Version 1
 import {
-  loadState, getState, getActiveLoadout, saveState, applyGraphicsPreset, resetState, HUD_THEMES,
+  loadState, getState, getActiveLoadout, saveState, applyGraphicsPreset, resetState, HUD_THEMES, GAME_MODES, GRAPHICS_PRESETS,
 } from './state/gameState.js';
+import { MAP_BY_ID } from './maps/mapCatalog.js';
 import { ArmoryScene } from './engine/armoryScene.js';
 import { FpsEngine } from './engine/fpsEngine.js';
 import { renderLobby } from './ui/lobbyUI.js';
@@ -87,6 +88,7 @@ function startMatch() {
             <div class="modal-title">PAUSA</div>
             <button class="btn-deploy" id="pm-resume" style="font-size:15px;padding:12px;">CONTINUAR</button>
             <button class="btn-secondary" id="pm-switch-hud">Cambiar Estilo de HUD (${st.settings.hudTheme.toUpperCase()})</button>
+            <button class="btn-secondary" id="pm-restart">Reiniciar Partida</button>
             <button class="btn-secondary" id="pm-armory">Ir a la Armería</button>
             <button class="btn-secondary" id="pm-lobby">Salir al Menú</button>
           </div>
@@ -102,6 +104,7 @@ function startMatch() {
           pauseEl.querySelector('#pm-switch-hud').textContent = `Cambiar Estilo de HUD (${next.toUpperCase()})`;
           if (lastHudData) renderHud(hudRoot, lastHudData);
         };
+        pauseEl.querySelector('#pm-restart').onclick = () => startMatch();
         pauseEl.querySelector('#pm-armory').onclick = () => showView('armory');
         pauseEl.querySelector('#pm-lobby').onclick = () => showView('lobby');
       } else {
@@ -116,21 +119,33 @@ function startMatch() {
         sbEl.classList.add('hidden');
       }
     },
-    onWeaponWheel: (show) => {
+    onWeaponWheel: (show, hoverIdx) => {
       if (show && lastHudData) {
         renderWeaponWheel(whEl, lastHudData.slots, lastHudData.weaponIdx, (idx) => {
           fpsEngine?.equipSlot(idx);
           whEl.classList.add('hidden');
-        });
+        }, hoverIdx ?? lastHudData.weaponIdx);
         whEl.classList.remove('hidden');
       } else {
         whEl.classList.add('hidden');
       }
     },
     onMatchEnd: (res) => {
+      refreshHeader();
+      let subtitle = '';
+      if (res.modeId === 'zombies') {
+        subtitle = `<div style="font-size:13px;color:var(--amber);font-weight:800;">SOBREVIVISTE HASTA LA RONDA ${res.zombieWave}</div>`;
+      } else if (res.modeId === 'battle_royale') {
+        subtitle = `<div style="font-size:13px;color:var(--accent);font-weight:800;">PUESTO FINAL: #${res.brPlacement || (res.won ? 1 : 2)}</div>`;
+      } else if (res.scores && (res.scores.blue || res.scores.red)) {
+        subtitle = `<div style="font-size:13px;color:var(--muted);font-weight:800;">AZUL ${Math.floor(res.scores.blue)} — ${Math.floor(res.scores.red)} ROJO</div>`;
+      }
+      const titleText = res.modeId === 'zombies' ? 'FIN DE SUPERVIVENCIA' : (res.won ? '¡VICTORIA!' : 'DERROTA');
+      const titleCol = res.modeId === 'zombies' ? '#eab308' : (res.won ? '#4ade80' : '#f87171');
       endEl.innerHTML = `
         <div class="modal-box">
-          <div class="modal-title" style="color:${res.won ? '#4ade80' : '#f87171'};">${res.won ? '¡VICTORIA!' : 'DERROTA'}</div>
+          <div class="modal-title" style="color:${titleCol};">${titleText}</div>
+          ${subtitle}
           <div class="modal-stats">
             <div class="ms-card"><div class="ms-val">${res.kills}</div><div class="ms-lbl">BAJAS</div></div>
             <div class="ms-card"><div class="ms-val">${res.deaths}</div><div class="ms-lbl">MUERTES</div></div>
@@ -177,11 +192,18 @@ function applyArchQueryParams() {
   const params = new URLSearchParams(window.location.search);
   const st = getState();
   if (params.get('reset') === '1') resetState();
-  if (params.get('perf')) applyGraphicsPreset(params.get('perf'));
-  if (params.get('mode')) st.selectedMode = params.get('mode');
-  if (params.get('map')) st.selectedMap = params.get('map');
-  if (params.get('hud')) st.settings.hudTheme = params.get('hud');
-  if (params.get('zbots') !== null) st.zombieBots = Number(params.get('zbots')) || 0;
+  const perfParam = params.get('perf');
+  if (perfParam && GRAPHICS_PRESETS[perfParam]) applyGraphicsPreset(perfParam);
+  const modeParam = params.get('mode');
+  if (modeParam && GAME_MODES.some((m) => m.id === modeParam)) st.selectedMode = modeParam;
+  const mapParam = params.get('map');
+  if (mapParam && MAP_BY_ID[mapParam]) st.selectedMap = mapParam;
+  const hudParam = params.get('hud');
+  if (hudParam && HUD_THEMES.some((h) => h.id === hudParam)) st.settings.hudTheme = hudParam;
+  if (params.get('zbots') !== null) {
+    const zb = Number(params.get('zbots'));
+    st.zombieBots = Number.isFinite(zb) ? Math.max(0, Math.min(3, Math.round(zb))) : 0;
+  }
   if (params.get('mute') === '1') {
     st.settings.audioMuted = true;
     audio.setVolumes({ muted: true });

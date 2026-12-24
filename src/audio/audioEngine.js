@@ -7,6 +7,7 @@ class AudioEngine {
     this.masterVolume = 0.75;
     this.sfxVolume = 0.9;
     this.muted = false;
+    this.lastDistantShotMs = 0;
   }
 
   unlock() {
@@ -54,7 +55,7 @@ class AudioEngine {
     filt.Q.value = q;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(vol, now + 0.006);
+    g.gain.linearRampToValueAtTime(Math.max(0.002, vol), now + 0.006);
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     src.connect(filt).connect(g).connect(this.masterGain);
     src.start(now);
@@ -70,7 +71,7 @@ class AudioEngine {
     if (freqEnd !== freqStart) osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + dur);
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(vol, now + 0.005);
+    g.gain.linearRampToValueAtTime(Math.max(0.002, vol), now + 0.005);
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(g).connect(this.masterGain);
     osc.start(now);
@@ -78,6 +79,11 @@ class AudioEngine {
   }
 
   playShot(category = 'ar', suppressed = false, distant = false) {
+    if (distant) {
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (nowMs - this.lastDistantShotMs < 52) return;
+      this.lastDistantShotMs = nowMs;
+    }
     this.unlock();
     const volScale = distant ? 0.28 : suppressed ? 0.34 : 0.72;
     if (suppressed) {

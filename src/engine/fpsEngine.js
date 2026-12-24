@@ -11,6 +11,7 @@ import { CombatSystem } from './combatSystem.js';
 import { BotEntity, pickZombieTypeForWave } from './botAI.js';
 import { ModeManager } from './modeManager.js';
 import { audio } from '../audio/audioEngine.js';
+import { disposeObject3D } from '../utils/dispose3d.js';
 
 export class FpsEngine {
   constructor(container, callbacks = {}) {
@@ -32,6 +33,13 @@ export class FpsEngine {
     this.vmScene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(s.fov || 86, 16 / 9, 0.1, s.viewDistance || 220);
     this.vmCamera = new THREE.PerspectiveCamera(62, 16 / 9, 0.02, 20);
+
+    // Tactical flashlight SpotLight attached to camera
+    this.flashlight = new THREE.SpotLight(0xfef9c3, 0, 32, Math.PI / 6.2, 0.48, 1.1);
+    this.flashlight.position.set(0.15, -0.1, 0);
+    this.flashlight.target.position.set(0, -0.05, -12);
+    this.camera.add(this.flashlight);
+    this.camera.add(this.flashlight.target);
 
     // Viewmodel lights
     this.vmScene.add(new THREE.AmbientLight(0xe2e8f0, 1.35));
@@ -76,9 +84,16 @@ export class FpsEngine {
     this.bannerTimer = 0;
     this.damageNumbers = [];
 
+    // Weapon wheel state (works seamlessly under Pointer Lock)
+    this.wheelOpen = false;
+    this.wheelHoverIdx = 0;
+    this.wheelVecX = 0;
+    this.wheelVecY = 0;
+
     // Loop & state
     this.running = false;
     this.paused = false;
+    this.matchRewarded = false;
     this.rafId = null;
     this.fpsAccum = 0;
     this.fpsFrames = 0;
@@ -104,6 +119,7 @@ export class FpsEngine {
     this.scene.background = new THREE.Color(this.mapData.def.skyColor);
     this.scene.fog = new THREE.Fog(this.mapData.def.fogColor, this.mapData.def.fogNear, Math.min(this.mapData.def.fogFar, s.viewDistance || 220));
     this.scene.add(this.mapData.group);
+    this.scene.add(this.camera);
 
     // Map lighting
     const hemi = new THREE.HemisphereLight(this.mapData.def.skyColor, '#4a4337', 0.95);
@@ -131,9 +147,11 @@ export class FpsEngine {
     this.lethalState = { id: lo.lethal, def: EQUIPMENT_BY_ID[lo.lethal] || EQUIPMENT_BY_ID.f1_frag, count: 2 };
     this.tacticalState = { id: lo.tactical, def: EQUIPMENT_BY_ID[lo.tactical] || EQUIPMENT_BY_ID.flashbang, count: 2 };
 
-    // Spawn player
-    const blueSpawns = this.mapData.teamSpawns.blue;
-    const sp = blueSpawns[0] || [0, 0, 20];
+    // Spawn player (use ffaSpawns[0] for FFA/BR so bots use indices 1..N without overlapping!)
+    const playerSpawnPool = (modeId === 'battle_royale' || modeId === 'ffa')
+      ? this.mapData.ffaSpawns
+      : this.mapData.teamSpawns.blue;
+    const sp = playerSpawnPool[0] || [0, 0, 20];
     this.player.spawnAt(sp[0], sp[1] || 0, sp[2], 0, 0);
 
     // Spawn bots based on mode
@@ -141,9 +159,12 @@ export class FpsEngine {
     this.equipSlot(0, true);
 
     this.killfeed = [];
+    this.damageNumbers = [];
     this.bannerMsg = '';
     this.bannerTimer = 0;
+    this.wheelOpen = false;
     this.paused = false;
+    this.matchRewarded = false;
     this.running = true;
     this.lastFrameTime = performance.now();
     this.resize();
@@ -195,9 +216,12 @@ export class FpsEngine {
     }
 
     if (modeId === 'battle_royale') {
-      const count = Math.min(this.mapData.ffaSpawns.length, s.brBotCount || 15);
+      const ffaLen = Math.max(1, this.mapData.ffaSpawns.length);
+      const count = Math.min(Math.max(8, ffaLen - 1), s.brBotCount || 15);
       for (let i = 0; i < count; i++) {
-        const sp = this.mapData.ffaSpawns[i % this.mapData.ffaSpawns.length];
+        const spIdx = (i + 1) % ffaLen;
+        const sp = this.mapData.ffaSpawns[spIdx];
+        const jitter = i + 1 >= ffaLen ? (Math.random() - 0.5) * 4.5 : 0;
         const b = new BotEntity(i, {
           team: `br_${i}`,
           weaponId: gunPool[i % gunPool.length],
@@ -206,7 +230,7 @@ export class FpsEngine {
           perf,
         });
         b.ffaEnemy = true;
-        b.spawnAt(sp[0], sp[1] || 0, sp[2]);
+        b.spawnAt(sp[0] + jitter, sp[1] || 0, sp[2] - jitter);
         this.scene.add(b.mesh);
         this.bots.push(b);
       }
@@ -214,8 +238,10 @@ export class FpsEngine {
     }
 
     if (modeId === 'ffa') {
+      const ffaLen = Math.max(1, this.mapData.ffaSpawns.length);
       for (let i = 0; i < totalBots; i++) {
-        const sp = this.mapData.ffaSpawns[(i + 1) % this.mapData.ffaSpawns.length];
+        const sp = this.mapData.ffaSpawns[(i + 1) % ffaLen];
+        const jitter = i + 1 >= ffaLen ? (Math.random() - 0.5) * 3.5 : 0;
         const b = new BotEntity(i, {
           team: `ffa_${i}`,
           weaponId: gunPool[i % gunPool.length],
@@ -223,7 +249,7 @@ export class FpsEngine {
           perf,
         });
         b.ffaEnemy = true;
-        b.spawnAt(sp[0], sp[1] || 0, sp[2]);
+        b.spawnAt(sp[0] + jitter, sp[1] || 0, sp[2] - jitter);
         this.scene.add(b.mesh);
         this.bots.push(b);
       }
@@ -254,7 +280,7 @@ export class FpsEngine {
     const zType = pickZombieTypeForWave(wave);
     const waveMult = 1 + (wave - 1) * 0.22;
     const b = new BotEntity(Math.floor(Math.random() * 100000), {
-      name: zType === 'boss' ? 'JEFE ZOMBIE' : zType === 'brute' ? 'Bruto' : 'Zombie',
+      name: zType === 'boss' ? 'JEFE ZOMBIE' : zType === 'brute' ? 'Bruto' : zType === 'explosive' ? 'Explosivo' : zType === 'runner' ? 'Corredor' : 'Zombie',
       team: 'zombie',
       isZombie: true,
       zombieType: zType,
@@ -275,7 +301,11 @@ export class FpsEngine {
     this.isAds = false;
     this.burstRemaining = 0;
 
-    if (this.vmGroup) this.vmScene.remove(this.vmGroup);
+    if (this.vmGroup) {
+      this.vmScene.remove(this.vmGroup);
+      disposeObject3D(this.vmGroup);
+      this.vmGroup = null;
+    }
     const entry = this.slots[idx];
     const cfg = entry.pap
       ? { ...entry.config, camo: 'dark_matter', finish: 'neon' }
@@ -298,6 +328,11 @@ export class FpsEngine {
     this.muzzleFlashMesh.visible = false;
     this.vmWeaponMesh.add(this.muzzleFlashMesh);
 
+    // Toggle 3D tactical flashlight SpotLight
+    if (this.flashlight) {
+      this.flashlight.intensity = entry.stats?.hasFlashlight ? 3.2 : 0;
+    }
+
     this.vmScene.add(this.vmGroup);
     if (!silent) audio.playUiClick();
   }
@@ -312,15 +347,23 @@ export class FpsEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.setThermalOverlay(false);
     if (this.combat) this.combat.clearAll();
     if (this.mode) this.mode.dispose();
-    while (this.scene.children.length > 0) this.scene.remove(this.scene.children[0]);
+    while (this.scene.children.length > 0) {
+      const child = this.scene.children[0];
+      this.scene.remove(child);
+      if (child !== this.camera) disposeObject3D(child);
+    }
     if (this.vmGroup) {
       this.vmScene.remove(this.vmGroup);
+      disposeObject3D(this.vmGroup);
       this.vmGroup = null;
+      this.vmWeaponMesh = null;
+      this.muzzleFlashMesh = null;
     }
+    if (this.flashlight) this.flashlight.intensity = 0;
     this.bots = [];
-    this.setThermalOverlay(false);
   }
 
   setThermalOverlay(enabled) {
@@ -341,6 +384,27 @@ export class FpsEngine {
     if (this.killfeed.length > 6) this.killfeed.length = 6;
   }
 
+  triggerExplosiveZombie(zBot) {
+    if (!this.combat || !zBot) return;
+    this.combat.spawnExplosionFx(zBot.pos, 5.2, '#a3e635');
+    for (const other of this.bots) {
+      if (!other.alive || other === zBot || !other.isZombie) continue;
+      const d = other.pos.distanceTo(zBot.pos);
+      if (d < 4.8) {
+        other.takeDamage(Math.round(70 * (1 - d / 5.5)), 0.8);
+      }
+    }
+    if (this.player?.alive) {
+      const pd = this.player.pos.distanceTo(zBot.pos);
+      if (pd < 3.5) {
+        const splash = Math.round(24 * (1 - pd / 3.8));
+        if (splash > 0 && this.player.takeDamage(splash, zBot.pos, 0.6)) {
+          this.mode.onKill({ victimIsPlayer: true, victimPos: this.player.pos });
+        }
+      }
+    }
+  }
+
   handleHitBot(bot, dmg, headshot, weaponName, attackerIsPlayer = true) {
     if (!bot.alive) return false;
     const w = this.getActiveWeapon();
@@ -356,18 +420,29 @@ export class FpsEngine {
       this.hitmarkerTimer = 0.16;
       this.hitmarkerHead = headshot;
       if (this.state.settings.showDamageNumbers) {
-        this.damageNumbers.push({ dmg: finalDmg, head: headshot, life: 0.45, id: Math.random() });
+        this.damageNumbers.push({
+          dmg: finalDmg,
+          head: headshot,
+          life: 0.52,
+          maxLife: 0.52,
+          ox: (Math.random() - 0.5) * 34,
+          id: Math.random(),
+        });
+        if (this.damageNumbers.length > 8) this.damageNumbers.shift();
       }
       if (killed) {
         this.pushFeed(this.state.profile.name, bot.name, weaponName, headshot, 'blue');
         this.mode.onKill({ killerIsPlayer: true, victimBot: bot });
         if (this.mode.modeId === 'zombies' && bot.zombieType === 'explosive') {
-          this.combat.spawnExplosionFx(bot.pos, 5.5, '#a3e635');
+          this.triggerExplosiveZombie(bot);
         }
       }
     } else if (killed) {
       this.pushFeed('Bot Aliado', bot.name, weaponName, headshot, 'blue');
       this.mode.onKill({ killerIsPlayer: false, victimBot: bot });
+      if (this.mode.modeId === 'zombies' && bot.zombieType === 'explosive') {
+        this.triggerExplosiveZombie(bot);
+      }
     }
     return killed;
   }
@@ -375,6 +450,25 @@ export class FpsEngine {
   tryInteractStation() {
     if (this.mode.modeId !== 'zombies' || !this.mode.interactPrompt) return;
     const st = this.mode.interactPrompt;
+    const w = this.getActiveWeapon();
+
+    if (st.type === 'pap') {
+      if (!w || w.slot === 'melee') {
+        this.notify('Equipa un arma de fuego para Pack-a-Punch');
+        audio.playEmpty();
+        return;
+      }
+      if (w.pap) {
+        this.notify('¡Esta arma ya está mejorada con Pack-a-Punch!');
+        audio.playEmpty();
+        return;
+      }
+    } else if (st.type === 'perk' && this.mode.playerPerks.has(st.id)) {
+      this.notify(`Ya posees ${st.label}`);
+      audio.playEmpty();
+      return;
+    }
+
     if (this.mode.playerPoints < st.cost) {
       this.notify(`Necesitas ${st.cost} pts`);
       audio.playEmpty();
@@ -384,23 +478,26 @@ export class FpsEngine {
     audio.playPickup();
 
     if (st.type === 'mystery') {
-      const primaries = WEAPON_CATALOG.filter((w) => w.slot === 'primary');
+      const primaries = WEAPON_CATALOG.filter((wp) => wp.slot === 'primary');
       const rnd = primaries[Math.floor(Math.random() * primaries.length)];
       this.slots[0] = this.buildSlotEntry('primary', rnd.id);
       this.equipSlot(0);
       this.notify(`¡Caja Misteriosa: ${rnd.name}!`);
     } else if (st.type === 'pap') {
-      const w = this.getActiveWeapon();
-      if (w.slot !== 'melee') {
-        w.pap = true;
-        w.mag = Math.round(w.stats.magSize * 1.5);
-        w.reserve = Math.round(w.stats.reserve * 1.8);
-        this.equipSlot(this.activeSlotIdx);
-        this.notify(`¡${w.def.name} mejorada con PACK-A-PUNCH!`);
-      }
+      const papMag = Math.round(w.stats.magSize * 1.5);
+      const papRes = Math.round(w.stats.reserve * 1.8);
+      w.pap = true;
+      w.stats = { ...w.stats, magSize: papMag, reserve: papRes };
+      w.mag = papMag;
+      w.reserve = papRes;
+      this.equipSlot(this.activeSlotIdx);
+      this.notify(`¡${w.def.name} mejorada con PACK-A-PUNCH!`);
     } else if (st.type === 'ammo') {
       for (const sl of this.slots) {
-        if (sl.slot !== 'melee') sl.reserve = sl.stats.reserve;
+        if (sl.slot !== 'melee') {
+          sl.mag = sl.stats.magSize;
+          sl.reserve = sl.stats.reserve;
+        }
       }
       this.notify('¡Munición recargada al máximo!');
     } else if (st.type === 'perk') {
@@ -427,7 +524,7 @@ export class FpsEngine {
   }
 
   tryFire() {
-    if (!this.player.alive || this.paused || this.reloading || this.fireCooldown > 0) return;
+    if (!this.player.alive || this.paused || this.wheelOpen || this.reloading || this.fireCooldown > 0) return;
     const w = this.getActiveWeapon();
     if (!w) return;
 
@@ -456,8 +553,9 @@ export class FpsEngine {
     if (w.stats.burst && this.burstRemaining <= 0) {
       this.burstRemaining = w.stats.burst - 1;
     }
-    this.recoilPitch += (w.stats.recoil * 0.00048) * (this.isAds ? 0.65 : 1.0);
-    this.recoilKickZ = Math.min(0.11, this.recoilKickZ + 0.048);
+    const bipodMult = w.stats.hasBipod && this.player.crouching ? 0.55 : 1.0;
+    this.recoilPitch = Math.min(0.38, this.recoilPitch + (w.stats.recoil * 0.00048) * (this.isAds ? 0.65 : 1.0) * bipodMult);
+    this.recoilKickZ = Math.min(0.11, this.recoilKickZ + 0.048 * bipodMult);
     if (!w.stats.isSuppressed) this.muzzleFlashTimer = 0.045;
     audio.playShot(w.def.category, w.stats.isSuppressed, false);
 
@@ -475,6 +573,7 @@ export class FpsEngine {
       bots: this.bots,
       isAds: this.isAds,
       moving: this.player.speed > 2.5,
+      crouching: this.player.crouching,
       onHitBot: (bot, dmg, head, wName) => this.handleHitBot(bot, dmg, head, wName, true),
     });
 
@@ -495,11 +594,32 @@ export class FpsEngine {
     }
   }
 
+  openWeaponWheel() {
+    if (this.wheelOpen) return;
+    this.wheelOpen = true;
+    this.wheelHoverIdx = this.activeSlotIdx;
+    this.wheelVecX = 0;
+    this.wheelVecY = 0;
+    this.firing = false;
+    this.cb.onWeaponWheel?.(true, this.wheelHoverIdx);
+  }
+
+  closeWeaponWheel(applySelection = true) {
+    if (!this.wheelOpen) return;
+    this.wheelOpen = false;
+    if (applySelection && this.wheelHoverIdx !== this.activeSlotIdx) {
+      this.equipSlot(this.wheelHoverIdx);
+    }
+    this.cb.onWeaponWheel?.(false, this.wheelHoverIdx);
+  }
+
   bindInputs() {
     this.onKeyDown = (e) => {
       if (!this.running) return;
       if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (this.mode?.matchEnded) return;
         e.preventDefault();
+        if (this.wheelOpen) this.closeWeaponWheel(false);
         this.togglePause();
         return;
       }
@@ -511,9 +631,9 @@ export class FpsEngine {
       if (this.paused) return;
       this.player.keys.add(e.code);
 
-      if (e.code === 'Digit1') this.equipSlot(0);
-      else if (e.code === 'Digit2') this.equipSlot(1);
-      else if (e.code === 'Digit3') this.equipSlot(2);
+      if (e.code === 'Digit1') { this.equipSlot(0); if (this.wheelOpen) this.closeWeaponWheel(false); }
+      else if (e.code === 'Digit2') { this.equipSlot(1); if (this.wheelOpen) this.closeWeaponWheel(false); }
+      else if (e.code === 'Digit3') { this.equipSlot(2); if (this.wheelOpen) this.closeWeaponWheel(false); }
       else if (e.code === 'KeyR') this.tryReload();
       else if (e.code === 'KeyG' || e.code === 'KeyQ') this.throwGadget('lethal');
       else if (e.code === 'KeyF' || e.code === 'KeyV') this.throwGadget('tactical');
@@ -521,18 +641,24 @@ export class FpsEngine {
       else if (e.code === 'Digit5') this.activateStreak('uav');
       else if (e.code === 'Digit6') this.activateStreak('mortar_drone');
       else if (e.code === 'Digit7') this.activateStreak('ac130');
-      else if (e.code === 'AltLeft' && this.state.settings.hudTheme === 'gta5') {
+      else if (e.code === 'KeyB' || ((e.code === 'AltLeft' || e.code === 'AltRight') && this.state.settings.hudTheme === 'gta5')) {
         e.preventDefault();
-        this.cb.onWeaponWheel?.(true);
+        this.openWeaponWheel();
       }
     };
     this.onKeyUp = (e) => {
       if (this.player) this.player.keys.delete(e.code);
       if (e.code === 'Tab') this.cb.onScoreboard?.(false);
-      if (e.code === 'AltLeft') this.cb.onWeaponWheel?.(false);
+      if (e.code === 'AltLeft' || e.code === 'AltRight' || e.code === 'KeyB') {
+        this.closeWeaponWheel(true);
+      }
     };
     this.onMouseDown = (e) => {
       if (!this.running || this.paused) return;
+      if (this.wheelOpen) {
+        if (e.button === 0) this.closeWeaponWheel(true);
+        return;
+      }
       if (e.target !== this.renderer.domElement) return;
       audio.unlock();
       this.lastPointerX = e.clientX;
@@ -558,6 +684,23 @@ export class FpsEngine {
     };
     this.onMouseMove = (e) => {
       if (!this.running || this.paused || !this.player) return;
+      if (this.wheelOpen) {
+        const dx = this.pointerLocked ? e.movementX : (e.clientX - this.lastPointerX);
+        const dy = this.pointerLocked ? e.movementY : (e.clientY - this.lastPointerY);
+        this.wheelVecX = Math.max(-120, Math.min(120, this.wheelVecX + dx));
+        this.wheelVecY = Math.max(-120, Math.min(120, this.wheelVecY + dy));
+        if (Math.hypot(this.wheelVecX, this.wheelVecY) > 22) {
+          // Top = 0 (Primary), Bottom-Right = 1 (Secondary), Bottom-Left = 2 (Melee)
+          const nextIdx = this.wheelVecY < -14 ? 0 : this.wheelVecX >= 0 ? 1 : 2;
+          if (nextIdx !== this.wheelHoverIdx) {
+            this.wheelHoverIdx = nextIdx;
+            this.cb.onWeaponWheel?.(true, this.wheelHoverIdx);
+          }
+        }
+        this.lastPointerX = e.clientX;
+        this.lastPointerY = e.clientY;
+        return;
+      }
       if (this.pointerLocked) {
         if (Math.abs(e.movementX) < 160 && Math.abs(e.movementY) < 160) {
           this.player.applyLookDelta(e.movementX, e.movementY, this.isAds);
@@ -605,12 +748,33 @@ export class FpsEngine {
   }
 
   togglePause(force) {
+    if (this.mode?.matchEnded) return;
     this.paused = typeof force === 'boolean' ? force : !this.paused;
     if (this.paused && document.pointerLockElement) {
       try { document.exitPointerLock(); } catch (_e) { /* ignore */ }
     }
     this.firing = false;
     this.cb.onPauseChange?.(this.paused);
+  }
+
+  pickBestSpawn(list) {
+    if (!list || !list.length) return [0, 0, 0];
+    let best = list[0];
+    let bestMinDist = -1;
+    for (const sp of list) {
+      let minEnemyD = Infinity;
+      for (const b of this.bots) {
+        if (!b.alive || (b.team === 'blue' && !b.ffaEnemy && !b.isZombie)) continue;
+        const d = Math.hypot(b.pos.x - sp[0], b.pos.z - sp[2]);
+        if (d < minEnemyD) minEnemyD = d;
+      }
+      const score = (minEnemyD === Infinity ? 30 : minEnemyD) + Math.random() * 6;
+      if (score > bestMinDist) {
+        bestMinDist = score;
+        best = sp;
+      }
+    }
+    return best;
   }
 
   resize() {
@@ -661,6 +825,11 @@ export class FpsEngine {
   }
 
   tick(dt) {
+    if (this.mode.matchEnded) {
+      this.finalizeMatchOnce();
+      return;
+    }
+
     const w = this.getActiveWeapon();
     const s = this.state.settings;
 
@@ -693,17 +862,25 @@ export class FpsEngine {
     // Player physics
     this.player.update(dt, w?.stats?.mobility || 80, this.isAds, true);
 
-    // Respawn player if dead in non-BR/non-Zombies modes
-    if (!this.player.alive && !this.mode.matchEnded && this.player.respawnTimer <= 0) {
-      const list = this.mapData.teamSpawns.blue;
-      const sp = list[Math.floor(Math.random() * list.length)];
+    // Respawn player if dead in respawn modes (exclude BR and Zombies)
+    if (
+      !this.player.alive
+      && !this.mode.matchEnded
+      && this.mode.modeId !== 'battle_royale'
+      && this.mode.modeId !== 'zombies'
+      && this.player.respawnTimer <= 0
+    ) {
+      const pool = this.mode.modeId === 'ffa' ? this.mapData.ffaSpawns : this.mapData.teamSpawns.blue;
+      const sp = this.pickBestSpawn(pool);
       this.player.spawnAt(sp[0], sp[1] || 0, sp[2], 0, 0);
       for (const sl of this.slots) {
         if (sl.slot !== 'melee') sl.mag = sl.stats.magSize;
       }
+      this.lethalState.count = this.lethalState.def.count || 2;
+      this.tacticalState.count = this.tacticalState.def.count || 2;
     }
 
-    // Recoil recovery & FOV ADS lerp
+    // Recoil recovery & FOV ADS lerp + live viewDistance sync
     this.recoilPitch *= Math.pow(0.06, dt);
     this.recoilKickZ *= Math.pow(0.02, dt);
     const adsTarget = this.isAds && !this.reloading && w?.slot !== 'melee' ? 1 : 0;
@@ -713,6 +890,13 @@ export class FpsEngine {
     const baseFov = (s.fov || 86) + (this.player.sliding ? 8 : this.player.speed > 10 ? 4 : 0);
     const targetFov = baseFov + ((w?.stats?.zoomFov || 56) - baseFov) * this.adsBlend;
     this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 14);
+    const desiredFar = s.viewDistance || 220;
+    if (this.camera.far !== desiredFar) {
+      this.camera.far = desiredFar;
+      if (this.scene.fog && this.mapData) {
+        this.scene.fog.far = Math.min(this.mapData.def.fogFar, desiredFar);
+      }
+    }
     this.camera.rotation.x = Math.max(-1.46, Math.min(1.46, this.camera.rotation.x + this.recoilPitch));
     this.camera.updateProjectionMatrix();
 
@@ -728,7 +912,9 @@ export class FpsEngine {
       player: this.player,
       onHitBot: (b, d, h, wn) => this.handleHitBot(b, d, h, wn, true),
       onPlayerDamage: (dmg, fromPos) => {
-        if (this.player.takeDamage(dmg, fromPos)) this.mode.onKill({ victimIsPlayer: true });
+        if (this.player.takeDamage(dmg, fromPos)) {
+          this.mode.onKill({ victimIsPlayer: true, victimPos: this.player.pos });
+        }
       },
     });
 
@@ -744,21 +930,40 @@ export class FpsEngine {
       applyZombieHit: (z, target) => {
         if (target === this.player) {
           if (this.player.takeDamage(z.damage, z.pos, 0.7)) {
-            this.mode.onKill({ victimIsPlayer: true });
+            this.mode.onKill({ victimIsPlayer: true, victimPos: this.player.pos });
           }
         } else {
           target.takeDamage(z.damage * 0.45, 0.5);
         }
       },
-      onBotKilled: (bot, _by, _h, wName) => this.pushFeed(this.state.profile.name, bot.name, wName, false, 'blue'),
+      onBotKilled: (bot, _by, _h, wName) => {
+        this.hitmarkerTimer = 0.16;
+        this.hitmarkerHead = false;
+        this.pushFeed(this.state.profile.name, bot.name, wName, false, 'blue');
+        this.mode.onKill({ killerIsPlayer: true, victimBot: bot });
+        if (this.mode.modeId === 'zombies' && bot.zombieType === 'explosive') {
+          this.triggerExplosiveZombie(bot);
+        }
+      },
     };
-    for (const b of this.bots) {
+    for (let i = this.bots.length - 1; i >= 0; i--) {
+      const b = this.bots[i];
       b.updateAI(dt, botCtx);
+      // Prune dead zombies once ragdoll finishes to avoid memory & raycast buildup across waves
+      if (!b.alive && b.isZombie && b.ragdollTimer <= 0) {
+        this.scene.remove(b.mesh);
+        disposeObject3D(b.mesh);
+        this.bots.splice(i, 1);
+        continue;
+      }
       // Respawn bots in respawn modes
       if (!b.alive && !b.isZombie && !botCtx.brMode && b.respawnTimer <= 0) {
-        const list = b.team === 'blue' ? this.mapData.teamSpawns.blue : this.mapData.teamSpawns.red;
+        const list = b.ffaEnemy
+          ? this.mapData.ffaSpawns
+          : (b.team === 'blue' ? this.mapData.teamSpawns.blue : this.mapData.teamSpawns.red);
         const sp = list[Math.floor(Math.random() * list.length)];
         b.spawnAt(sp[0] + (Math.random() - 0.5) * 3, sp[1] || 0, sp[2] + (Math.random() - 0.5) * 3);
+        if (this.thermalActive) b.setThermalHighlight(true, this.thermalBotMat);
       }
     }
 
@@ -778,7 +983,12 @@ export class FpsEngine {
       onPowerup: (pw) => {
         this.notify(`¡${pw.label}!`);
         if (pw.id === 'max_ammo') {
-          for (const sl of this.slots) if (sl.slot !== 'melee') sl.reserve = sl.stats.reserve;
+          for (const sl of this.slots) {
+            if (sl.slot !== 'melee') {
+              sl.mag = sl.stats.magSize;
+              sl.reserve = sl.stats.reserve;
+            }
+          }
         } else if (pw.id === 'insta_kill') this.mode.instaKillTimer = 18;
         else if (pw.id === 'double_points') this.mode.doublePointsTimer = 18;
         else if (pw.id === 'nuke') {
@@ -799,33 +1009,43 @@ export class FpsEngine {
       if (this.damageNumbers[i].life <= 0) this.damageNumbers.splice(i, 1);
     }
 
-    // Match end callback
+    // Match end callback (strictly once)
     if (this.mode.matchEnded) {
-      const won = this.mode.winner === 'blue' || this.mode.winner === 'player';
-      const rewardCredits = this.mode.playerKills * 120 + (won ? 1000 : 250) + (this.mode.modeId === 'zombies' ? this.mode.zombieWave * 300 : 0);
-      addReward({
-        credits: rewardCredits,
-        xp: rewardCredits,
-        kills: this.mode.playerKills,
-        deaths: this.mode.playerDeaths,
-        win: won,
-        zombieWave: this.mode.modeId === 'zombies' ? this.mode.zombieWave : 0,
-      });
-      this.paused = true;
-      if (document.pointerLockElement) {
-        try { document.exitPointerLock(); } catch (_e) { /* ignore */ }
-      }
-      this.cb.onMatchEnd?.({
-        winner: this.mode.winner,
-        won,
-        kills: this.mode.playerKills,
-        deaths: this.mode.playerDeaths,
-        score: this.mode.playerScore,
-        scores: this.mode.scores,
-        rewardCredits,
-        zombieWave: this.mode.zombieWave,
-      });
+      this.finalizeMatchOnce();
     }
+  }
+
+  finalizeMatchOnce() {
+    if (this.matchRewarded) return;
+    this.matchRewarded = true;
+    if (this.wheelOpen) this.closeWeaponWheel(false);
+    const won = this.mode.winner === 'blue' || this.mode.winner === 'player';
+    const rewardCredits = this.mode.playerKills * 120 + (won ? 1000 : 250) + (this.mode.modeId === 'zombies' ? this.mode.zombieWave * 300 : 0);
+    addReward({
+      credits: rewardCredits,
+      xp: rewardCredits,
+      kills: this.mode.playerKills,
+      deaths: this.mode.playerDeaths,
+      win: won,
+      zombieWave: this.mode.modeId === 'zombies' ? this.mode.zombieWave : 0,
+    });
+    this.paused = true;
+    this.firing = false;
+    if (document.pointerLockElement) {
+      try { document.exitPointerLock(); } catch (_e) { /* ignore */ }
+    }
+    this.cb.onMatchEnd?.({
+      modeId: this.mode.modeId,
+      winner: this.mode.winner,
+      won,
+      kills: this.mode.playerKills,
+      deaths: this.mode.playerDeaths,
+      score: this.mode.playerScore,
+      scores: { ...this.mode.scores },
+      rewardCredits,
+      zombieWave: this.mode.zombieWave,
+      brPlacement: won ? 1 : Math.max(2, this.mode.brAliveCount),
+    });
   }
 
   updateViewmodel(dt, w) {
@@ -904,22 +1124,30 @@ export class FpsEngine {
     const start = bot.pos.clone().add(new THREE.Vector3(0, 1.38, 0));
     const end = target.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.9, 1.25 + (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.9));
     this.combat.spawnTracer(start, end, bot.team === 'blue' ? '#38bdf8' : '#fca5a5', 0.08);
-    audio.playShot('ar', false, true);
+    const botWeaponDef = WEAPON_BY_ID[bot.weaponId];
+    audio.playShot(botWeaponDef?.category || 'ar', false, true);
 
-    const hitChance = bot.isSupportBot ? 0.58 : bot.difficulty === 'hard' ? 0.48 : bot.difficulty === 'easy' ? 0.2 : 0.34;
-    if (Math.random() > hitChance) return;
+    const dist = bot.pos.distanceTo(target.pos);
+    const distMult = Math.max(0.45, Math.min(1.15, 1.16 - dist / 68));
+    const baseHit = bot.isSupportBot ? 0.58 : bot.difficulty === 'hard' ? 0.48 : bot.difficulty === 'easy' ? 0.2 : 0.34;
+    if (Math.random() > baseHit * distMult) return;
 
+    const wLabel = botWeaponDef?.name || 'Rifle';
     if (target === this.player) {
       if (this.player.takeDamage(bot.damage, bot.pos)) {
-        this.pushFeed(bot.name, this.state.profile.name, WEAPON_BY_ID[bot.weaponId]?.name || 'Rifle', false, 'red');
-        this.mode.onKill({ victimIsPlayer: true, victimBot: bot });
+        bot.kills += 1;
+        this.pushFeed(bot.name, this.state.profile.name, wLabel, false, 'red');
+        this.mode.onKill({ victimIsPlayer: true, killerBot: bot, victimBot: bot, victimPos: this.player.pos });
       }
     } else {
       const died = target.takeDamage(bot.damage * (bot.isSupportBot ? 1.8 : 1.0), 0.45);
       if (died) {
         bot.kills += 1;
-        this.pushFeed(bot.name, target.name, WEAPON_BY_ID[bot.weaponId]?.name || 'Rifle', false, bot.team === 'blue' ? 'blue' : 'red');
-        this.mode.onKill({ killerIsPlayer: false, victimBot: target });
+        this.pushFeed(bot.name, target.name, wLabel, false, bot.team === 'blue' ? 'blue' : 'red');
+        this.mode.onKill({ killerIsPlayer: false, killerBot: bot, victimBot: target });
+        if (this.mode.modeId === 'zombies' && target.zombieType === 'explosive') {
+          this.triggerExplosiveZombie(target);
+        }
       }
     }
   }
@@ -935,6 +1163,7 @@ export class FpsEngine {
     if (!this.cb.onHudUpdate) return;
     const w = this.getActiveWeapon();
     const isScoped = w?.stats?.opticType === 'scope' || w?.stats?.opticType === 'thermal';
+    const fmtCarrier = (c) => (c === 'player' ? 'TÚ' : c?.name || null);
     this.cb.onHudUpdate({
       force,
       fps: this.fps,
@@ -947,6 +1176,8 @@ export class FpsEngine {
       alive: this.player.alive,
       respawnTimer: this.player.respawnTimer,
       speed: Math.round(this.player.speed * 10) / 10,
+      crouching: this.player.crouching,
+      firing: this.firing || this.fireCooldown > 0,
       yaw: this.player.yaw,
       pos: { x: this.player.pos.x, y: this.player.pos.y, z: this.player.pos.z },
       weaponName: w?.def?.name || '',
@@ -978,8 +1209,18 @@ export class FpsEngine {
       interactPrompt: this.mode.interactPrompt,
       zones: this.mode.zones.map((z) => ({ id: z.id, x: z.x, z: z.z, owner: z.owner, progress: z.progress })),
       flags: this.mode.flags.blue ? {
-        blue: { x: this.mode.flags.blue.pos.x, z: this.mode.flags.blue.pos.z, carrier: this.mode.flags.blue.carrier },
-        red: { x: this.mode.flags.red.pos.x, z: this.mode.flags.red.pos.z, carrier: this.mode.flags.red.carrier },
+        blue: {
+          x: this.mode.flags.blue.pos.x,
+          z: this.mode.flags.blue.pos.z,
+          atHome: this.mode.flags.blue.atHome,
+          carrier: fmtCarrier(this.mode.flags.blue.carrier),
+        },
+        red: {
+          x: this.mode.flags.red.pos.x,
+          z: this.mode.flags.red.pos.z,
+          atHome: this.mode.flags.red.atHome,
+          carrier: fmtCarrier(this.mode.flags.red.carrier),
+        },
       } : null,
       hitmarker: this.hitmarkerTimer > 0,
       hitmarkerHead: this.hitmarkerHead,
@@ -987,6 +1228,7 @@ export class FpsEngine {
       damageFlash: this.player.damageFlash,
       damageDir: this.player.damageDir,
       scoped: Boolean(isScoped && this.adsBlend > 0.72),
+      opticType: w?.stats?.opticType || 'iron',
       thermal: Boolean(this.thermalActive),
       reticle: w?.stats?.reticle || 'dot',
       reticleColor: w?.stats?.reticleColor || '#ef4444',
@@ -1003,7 +1245,9 @@ export class FpsEngine {
         kills: b.kills,
         deaths: b.deaths,
       })),
-      allBotsScore: this.bots.map((b) => ({ name: b.name, team: b.team, kills: b.kills, deaths: b.deaths, isZombie: b.isZombie, isSupportBot: b.isSupportBot })),
+      allBotsScore: this.bots
+        .filter((b) => !b.isZombie)
+        .map((b) => ({ name: b.name, team: b.team, kills: b.kills, deaths: b.deaths, isZombie: false, isSupportBot: b.isSupportBot })),
       pointerLocked: this.pointerLocked,
       adsBlend: this.adsBlend,
       slots: this.slots.map((sl) => ({ name: sl.def.name, slot: sl.slot, mag: sl.mag, reserve: sl.reserve })),
@@ -1012,6 +1256,7 @@ export class FpsEngine {
 
   dispose() {
     this.clearWorld();
+    if (this.thermalBotMat) this.thermalBotMat.dispose();
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('mousedown', this.onMouseDown);

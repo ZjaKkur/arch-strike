@@ -12,7 +12,13 @@ from urllib.request import Request, urlopen
 from arch_strike_arch import APP_ID, APP_TITLE, HUD_IDS, MAP_IDS, MODE_IDS
 from arch_strike_arch.main import build_launch_url, build_parser
 from arch_strike_arch.server import LocalAssetServer
-from arch_strike_arch.storage import get_cache_dir, get_data_dir
+from arch_strike_arch.storage import (
+    ensure_runtime_dirs,
+    get_cache_dir,
+    get_data_dir,
+    get_webkit_data_dir,
+    reset_saved_data,
+)
 
 
 class TestArchRuntime(unittest.TestCase):
@@ -43,14 +49,38 @@ class TestArchRuntime(unittest.TestCase):
         self.assertEqual(len(MAP_IDS), 6)
         self.assertEqual(HUD_IDS, ["cod", "gta4", "gta5", "krunker"])
 
-    def test_xdg_paths(self) -> None:
+    def test_xdg_paths_and_safe_reset(self) -> None:
         old_d = os.environ.get("XDG_DATA_HOME")
         old_c = os.environ.get("XDG_CACHE_HOME")
         try:
-            os.environ["XDG_DATA_HOME"] = "/tmp/as-data"
-            os.environ["XDG_CACHE_HOME"] = "/tmp/as-cache"
-            self.assertEqual(get_data_dir(), Path("/tmp/as-data/arch-strike"))
-            self.assertEqual(get_cache_dir(), Path("/tmp/as-cache/arch-strike"))
+            with tempfile.TemporaryDirectory() as tmp:
+                data_home = Path(tmp) / "share"
+                cache_home = Path(tmp) / "cache"
+                os.environ["XDG_DATA_HOME"] = str(data_home)
+                os.environ["XDG_CACHE_HOME"] = str(cache_home)
+                self.assertEqual(get_data_dir(), data_home / "arch-strike")
+                self.assertEqual(get_webkit_data_dir(), data_home / "arch-strike" / "userdata")
+                self.assertEqual(get_cache_dir(), cache_home / "arch-strike")
+
+                # Simulate ~/.local/share/arch-strike installation + WebKit userdata
+                app_dir = get_data_dir() / "app"
+                pkg_dir = get_data_dir() / "arch_strike_arch"
+                app_dir.mkdir(parents=True, exist_ok=True)
+                pkg_dir.mkdir(parents=True, exist_ok=True)
+                (app_dir / "index.html").write_text("ok", encoding="utf-8")
+                (pkg_dir / "__init__.py").write_text("# pkg", encoding="utf-8")
+
+                webkit_dir, _ = ensure_runtime_dirs()
+                (webkit_dir / "localstorage.sqlite").write_text("save", encoding="utf-8")
+                (get_data_dir() / "legacy_webkit_state").write_text("old", encoding="utf-8")
+
+                reset_saved_data()
+
+                # Installed app and Python package MUST survive --reset-save!
+                self.assertTrue((app_dir / "index.html").is_file())
+                self.assertTrue((pkg_dir / "__init__.py").is_file())
+                self.assertFalse((webkit_dir / "localstorage.sqlite").exists())
+                self.assertFalse((get_data_dir() / "legacy_webkit_state").exists())
         finally:
             if old_d is None: os.environ.pop("XDG_DATA_HOME", None)
             else: os.environ["XDG_DATA_HOME"] = old_d

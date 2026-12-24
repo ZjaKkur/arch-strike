@@ -16,15 +16,16 @@ const weaponIds = new Set(WEAPON_CATALOG.map((w) => w.id));
 for (const id of REF_33) {
   assert.ok(weaponIds.has(id), `Falta arma de referencia: ${id}`);
 }
-assert.ok(WEAPON_CATALOG.length >= 40, `Esperaba >= 40 armas, encontré ${WEAPON_CATALOG.length}`);
-assert.ok(WEAPON_CATALOG.filter((w) => w.slot === 'secondary').length >= 8, 'Se esperan >= 8 secundarias');
+assert.equal(WEAPON_CATALOG.length, 44, `Esperaba 44 armas de fuego, encontré ${WEAPON_CATALOG.length}`);
+assert.equal(WEAPON_CATALOG.filter((w) => w.slot === 'primary').length, 36, 'Se esperan 36 primarias');
+assert.equal(WEAPON_CATALOG.filter((w) => w.slot === 'secondary').length, 8, 'Se esperan 8 secundarias');
 assert.equal(MELEE_CATALOG.length, 6, 'Deben existir 6 armas cuerpo a cuerpo');
 assert.equal(EQUIPMENT_CATALOG.length, 8, 'Deben existir 8 equipamientos');
 assert.equal(KILLSTREAK_CATALOG.length, 3, 'Deben existir 3 rachas');
 assert.ok(CAMO_CATALOG.length >= 14, 'Deben existir >= 14 camuflajes');
 assert.ok(FINISH_CATALOG.length >= 7, 'Deben existir >= 7 acabados');
 
-// 2) computeWeaponStats across every weapon and every valid attachment
+// 2) computeWeaponStats across every weapon and every valid attachment + integrated_silencer rule
 for (const w of WEAPON_CATALOG) {
   const baseCfg = createDefaultCustomConfig(w);
   const baseStats = computeWeaponStats(w, baseCfg);
@@ -41,6 +42,20 @@ for (const w of WEAPON_CATALOG) {
       assert.ok(Number.isFinite(st.reloadTime) && st.reloadTime > 0, `reloadTime inválido en ${w.id} + ${slot.id}:${att.id}`);
     }
   }
+}
+{
+  const m4 = WEAPON_CATALOG.find((w) => w.id === 'm4a1');
+  const cfgA = createDefaultCustomConfig(m4);
+  cfgA.attachments.barrel = 'integrated_silencer';
+  cfgA.attachments.muzzle = 'standard';
+  const cfgB = createDefaultCustomConfig(m4);
+  cfgB.attachments.barrel = 'integrated_silencer';
+  cfgB.attachments.muzzle = 'monolithic_silencer';
+  assert.deepEqual(
+    computeWeaponStats(m4, cfgA).range,
+    computeWeaponStats(m4, cfgB).range,
+    'integrated_silencer debe bloquear bonificación extra de boca'
+  );
 }
 
 // 3) All 6 maps build, spawns not inside walls, waypoints connected
@@ -65,6 +80,19 @@ for (const mp of MAP_CATALOG) {
     for (const sp of built.teamSpawns[team]) {
       assert.ok(!pointInsideWall(built, sp[0], sp[1] || 0, sp[2]), `Spawn ${team} dentro de muro en ${mp.id}: ${sp}`);
     }
+  }
+  for (const sp of built.ffaSpawns) {
+    assert.ok(!pointInsideWall(built, sp[0], sp[1] || 0, sp[2]), `Spawn FFA/BR dentro de muro en ${mp.id}: ${sp}`);
+  }
+  for (const ls of built.lootSpots) {
+    assert.ok(!pointInsideWall(built, ls[0], ls[1] || 0, ls[2]), `LootSpot dentro de muro en ${mp.id}: ${ls}`);
+  }
+  for (const team of ['blue', 'red']) {
+    const fl = built.ctfFlags[team];
+    assert.ok(!pointInsideWall(built, fl.x, fl.y || 0, fl.z), `Bandera CTF ${team} dentro de muro en ${mp.id}`);
+  }
+  for (const st of [built.zombieStations.mysteryBox, built.zombieStations.packAPunch, built.zombieStations.ammoCrate, ...built.zombieStations.perks]) {
+    assert.ok(!pointInsideWall(built, st.x, st.y || 0, st.z), `Estación Zombie ${st.label} dentro de muro en ${mp.id}: ${st.x},${st.y},${st.z}`);
   }
   // Check waypoint connectivity BFS
   const visited = new Set([0]);

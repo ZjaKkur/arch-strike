@@ -95,9 +95,17 @@ function makeMat(texKey, color, accent, pattern, opts = {}) {
   const map = makeTileTexture(texKey, color, accent, pattern);
   let matTex = map;
   if (map && (opts.repeatX || opts.repeatY)) {
-    matTex = map.clone();
-    matTex.needsUpdate = true;
-    matTex.repeat.set(opts.repeatX || 1, opts.repeatY || 1);
+    const rx = opts.repeatX || 1;
+    const ry = opts.repeatY || 1;
+    const repKey = `${texKey}|rep:${rx}x${ry}`;
+    if (texCache.has(repKey)) {
+      matTex = texCache.get(repKey);
+    } else {
+      matTex = map.clone();
+      matTex.repeat.set(rx, ry);
+      matTex.needsUpdate = true;
+      texCache.set(repKey, matTex);
+    }
   }
   const params = {
     color: matTex ? '#ffffff' : color,
@@ -377,7 +385,7 @@ function buildDustArena(ctx) {
   ];
   ctx.ctfFlags = { blue: new THREE.Vector3(0, 0, 39), red: new THREE.Vector3(0, 0, -39) };
   ctx.lootSpots = [
-    [0, 0, 0], [34, 2.2, -30], [-34, 1.8, -30], [20, 0, 20], [-20, 0, 20],
+    [0, 0, 0], [30, 2.2, -30], [-34, 1.8, -30], [20, 0, 20], [-20, 0, 20],
     [14, 2.2, -24], [38, 0, 12], [-38, 0, 12], [0, 0, 22], [0, 0, -22],
     [22, 0, -6], [-22, 0, -6], [36, 0, 32], [-36, 0, 32], [12, 0, 30], [-12, 0, 30],
   ];
@@ -661,7 +669,7 @@ function buildBlackoutIsland(ctx) {
   ctx.addBox(0, 0, 0, 16, 0.5, 16, ctx.mats.concrete);
   ctx.addBox(0, 0, 0, 10, 4.2, 10, ctx.mats.steel);
   ctx.addRamp(-11, 0, 0, 12, 4.5, 0, 4.2, 'x', ctx.mats.concrete);
-  ctx.addCrate(0, 4.2, 0, 2.4);
+  ctx.addCrate(3.2, 4.2, -3.2, 2.0);
 
   // 4 Quadrant POIs (Hangars, Radar Hill, Village, Bunker)
   // NW Hangar
@@ -701,7 +709,7 @@ function buildBlackoutIsland(ctx) {
     ...ctx.teamSpawns.blue, ...ctx.teamSpawns.red,
     [-68, 0, 0], [68, 0, 0], [-62, 0, -32], [62, 0, 32], [-62, 0, 32], [62, 0, -32],
     [-28, 0, -28], [28, 0, 28], [-28, 0, 28], [28, 0, -28],
-    [0, 0, 28], [0, 0, -28], [-46, 0, -46], [46, 3.2, -46],
+    [0, 0, 28], [0, 0, -28], [-46, 0, -46], [40, 3.2, -46],
   ];
   ctx.dominationZones = [
     { id: 'A', x: -46, y: 0, z: -46, radius: 7.5 },
@@ -710,7 +718,7 @@ function buildBlackoutIsland(ctx) {
   ];
   ctx.ctfFlags = { blue: new THREE.Vector3(0, 0, 66), red: new THREE.Vector3(0, 0, -66) };
   ctx.lootSpots = [
-    [0, 4.2, 0], [-46, 0, -46], [46, 3.2, -46], [-48, 0, 40], [46, 0, 56],
+    [0, 4.2, 0], [-46, 0, -46], [40, 3.2, -46], [-48, 0, 40], [46, 0, 56],
     [-32, 5.0, -16], [32, 5.0, -16], [-32, 5.0, 16], [32, 5.0, 16],
     [0, 0, 24], [0, 0, -24], [-24, 0, 0], [24, 0, 0],
     [-64, 0, -18], [64, 0, 18], [-64, 0, 18], [64, 0, -18],
@@ -727,7 +735,7 @@ function buildBlackoutIsland(ctx) {
     [0, 0, 62], [-28, 0, 56], [28, 0, 56], [-48, 0, 26], [0, 0, 28], [48, 0, 26],
     [-62, 0, 0], [-22, 0, 0], [0, 4.2, 0], [22, 0, 0], [62, 0, 0],
     [-46, 0, -26], [0, 0, -28], [46, 0, -26], [-28, 0, -56], [0, 0, -62], [28, 0, -56],
-    [-46, 0, -46], [46, 3.2, -46], [-48, 0, 42], [46, 0, 56],
+    [-46, 0, -46], [40, 3.2, -46], [-48, 0, 42], [46, 0, 56],
   ]);
 }
 

@@ -310,10 +310,28 @@ body.in-game .top-nav { display: none; }
 .scope-overlay {
   position: absolute; inset: 0;
   background: radial-gradient(circle, transparent 34%, rgba(0,0,0,0.96) 52%);
+  display: grid; place-items: center;
 }
-.scope-overlay::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1.5px; background: rgba(0,0,0,0.9); }
-.scope-overlay::after { content: ''; position: absolute; top: 50%; left: 0; right: 0; height: 1.5px; background: rgba(0,0,0,0.9); }
+.scope-reticle-svg {
+  width: min(68vh, 68vw); height: min(68vh, 68vw); pointer-events: none;
+}
 .thermal-tint { position: absolute; inset: 0; background: rgba(14, 116, 144, 0.28); mix-blend-mode: screen; }
+
+.damage-dir-arc {
+  position: absolute; left: 50%; top: 50%; width: 210px; height: 210px;
+  border-radius: 50%; border: 5px solid transparent; border-top-color: rgba(239, 68, 68, 0.92);
+  pointer-events: none; filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.7));
+}
+.dmg-numbers-layer {
+  position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none;
+}
+.dmg-num {
+  position: absolute; left: -14px; top: 0; font-size: 15px; font-weight: 900;
+  color: #f8fafc; text-shadow: 0 2px 4px rgba(0,0,0,0.95); pointer-events: none;
+}
+.dmg-num.head {
+  font-size: 19px; color: #facc15;
+}
 
 .flash-overlay { position: absolute; inset: 0; background: #ffffff; pointer-events: none; }
 .damage-vignette { position: absolute; inset: 0; box-shadow: inset 0 0 110px rgba(239, 68, 68, 0.85); pointer-events: none; }

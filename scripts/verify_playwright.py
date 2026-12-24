@@ -1,4 +1,5 @@
 import os
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -15,6 +16,7 @@ def main():
         cwd=str(REPO_ROOT),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        start_new_session=True,
     )
     time.sleep(2.4)
     page_errors = []
@@ -154,7 +156,7 @@ def main():
             assert page.locator(".gta5-radar-wrap").count() == 1
             page.screenshot(path=str(OUT / "06_game_zombies_gta5.png"))
 
-            # 7) Gameplay test 3: Battle Royale on Blackout Island with GTA IV HUD
+            # 7) Gameplay test 3: Battle Royale on Blackout Island with GTA IV HUD (verify non-overlapping spawns)
             page.evaluate("""() => {
                 const st = window.__ARCH_STRIKE__.getState();
                 st.selectedMode = 'battle_royale';
@@ -166,23 +168,39 @@ def main():
             assert page.locator(".gta4-radar-wrap").count() == 1
             h_br = page.evaluate("() => window.__ARCH_STRIKE__.getHudData()")
             print(f"GAMEPLAY BR GTA4: alive={h_br['brAlive']} stormR={h_br['stormRadius']:.1f}")
+            for b in h_br["bots"]:
+                dist = ((b["x"] - h_br["pos"]["x"]) ** 2 + (b["z"] - h_br["pos"]["z"]) ** 2) ** 0.5
+                assert dist > 2.0, f"BR bot spawned on top of player! dist={dist}"
             page.screenshot(path=str(OUT / "07_game_br_gta4.png"))
 
-            # 8) Verify Krunker HUD
+            # 8) Verify Krunker HUD live switch + CTF flags HUD state
             page.evaluate("""() => {
                 const st = window.__ARCH_STRIKE__.getState();
+                st.selectedMode = 'ctf';
+                st.selectedMap = 'mirage_kasbah';
                 st.settings.hudTheme = 'krunker';
+                window.__ARCH_STRIKE__.startMatch();
             }""")
-            page.wait_for_timeout(300)
+            page.wait_for_timeout(1000)
             assert page.locator(".kr-bottom-center").count() == 1
+            h_ctf = page.evaluate("() => window.__ARCH_STRIKE__.getHudData()")
+            assert h_ctf["flags"] is not None and "blue" in h_ctf["flags"] and "red" in h_ctf["flags"]
+            print(f"GAMEPLAY CTF Krunker: flags={h_ctf['flags']}")
+            page.screenshot(path=str(OUT / "08_game_ctf_krunker.png"))
 
             browser.close()
     finally:
-        srv.terminate()
+        try:
+            os.killpg(srv.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
         try:
             srv.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            srv.kill()
+            try:
+                os.killpg(srv.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
     print("PAGE ERRORS:", page_errors)
     print("CONSOLE ERRORS:", console_errors)

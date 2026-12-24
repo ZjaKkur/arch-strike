@@ -2,6 +2,13 @@
 // trazadores, impactos, cuerpo a cuerpo, y física 3D de granadas/molotov/flash/humo/semtex/stim.
 import * as THREE from 'three';
 import { audio } from '../audio/audioEngine.js';
+import { disposeObject3D } from '../utils/dispose3d.js';
+
+function isEnemyTarget(bot, ownerTeam = 'blue') {
+  if (!bot.alive) return false;
+  if (bot.isZombie || bot.ffaEnemy) return true;
+  return bot.team !== ownerTeam;
+}
 
 export class CombatSystem {
   constructor(scene, mapData) {
@@ -60,10 +67,15 @@ export class CombatSystem {
     this.impacts.push({ mesh, life: 0.22, maxLife: 0.22 });
   }
 
-  fireWeapon({ origin, direction, stats, weaponDef, muzzleWorld, bots, isAds, moving, onHitBot }) {
+  fireWeapon({ origin, direction, stats, weaponDef, muzzleWorld, bots, isAds, moving, crouching = false, onHitBot }) {
     const pellets = stats.pellets || 1;
     const baseSpread = (100 - stats.accuracy) * 0.0009;
-    const spread = baseSpread * (isAds ? 0.22 : 1.0) * (moving ? 1.35 : 0.9) * (stats.hasLaser ? 0.72 : 1.0);
+    const bipodBonus = stats.hasBipod && crouching && !moving ? 0.52 : 1.0;
+    const spread = baseSpread
+      * (isAds ? 0.22 : 1.0)
+      * (moving ? 1.35 : 0.9)
+      * (stats.hasLaser ? 0.72 : 1.0)
+      * bipodBonus;
     let anyHit = false;
     let anyHeadshot = false;
     let anyKill = false;
@@ -94,8 +106,7 @@ export class CombatSystem {
       let bestT = wallDist;
       let bestHead = false;
       for (const b of bots) {
-        if (!b.alive) continue;
-        if (b.team === 'blue' && !b.isZombie && !b.ffaEnemy) continue;
+        if (!isEnemyTarget(b, 'blue')) continue;
         // Cylinder-ish check + head check
         const hit = rayIntersectBot(origin, dir, b, bestT);
         if (hit) {
@@ -142,8 +153,7 @@ export class CombatSystem {
     let best = null;
     let bestD = reach;
     for (const b of bots) {
-      if (!b.alive) continue;
-      if (b.team === 'blue' && !b.isZombie && !b.ffaEnemy) continue;
+      if (!isEnemyTarget(b, 'blue')) continue;
       const to = new THREE.Vector3(b.pos.x - origin.x, (b.pos.y + 1.1) - origin.y, b.pos.z - origin.z);
       const d = to.length();
       if (d <= bestD && to.normalize().dot(direction) > 0.45) {
@@ -191,14 +201,14 @@ export class CombatSystem {
     return { thrown: true };
   }
 
-  createFireZone(pos, radius, duration) {
+  createFireZone(pos, radius, duration, ownerTeam = 'blue') {
     const mesh = new THREE.Mesh(
       new THREE.CylinderGeometry(radius, radius * 1.05, 0.35, 16),
       new THREE.MeshBasicMaterial({ color: '#f97316', transparent: true, opacity: 0.62 })
     );
     mesh.position.set(pos.x, pos.y + 0.18, pos.z);
     this.scene.add(mesh);
-    this.fireZones.push({ mesh, pos: pos.clone(), radius, life: duration, tick: 0.2 });
+    this.fireZones.push({ mesh, pos: pos.clone(), radius, life: duration, tick: 0.2, ownerTeam });
     audio.playMolotov();
   }
 
@@ -234,8 +244,7 @@ export class CombatSystem {
       t.life -= dt;
       if (t.life <= 0) {
         this.scene.remove(t.mesh);
-        t.mesh.geometry.dispose();
-        t.mesh.material.dispose();
+        disposeObject3D(t.mesh);
         this.tracers.splice(i, 1);
       } else {
         t.mesh.material.opacity = (t.life / t.maxLife) * 0.85;
@@ -248,8 +257,7 @@ export class CombatSystem {
       im.life -= dt;
       if (im.life <= 0) {
         this.scene.remove(im.mesh);
-        im.mesh.geometry.dispose();
-        im.mesh.material.dispose();
+        disposeObject3D(im.mesh);
         this.impacts.splice(i, 1);
       } else {
         const ratio = im.life / im.maxLife;
@@ -274,8 +282,7 @@ export class CombatSystem {
 
         // Check direct bot hit for throwing knife or semtex
         for (const b of bots) {
-          if (!b.alive) continue;
-          if (b.team === p.ownerTeam && !b.isZombie) continue;
+          if (!isEnemyTarget(b, p.ownerTeam)) continue;
           const d = Math.hypot(p.pos.x - b.pos.x, p.pos.z - b.pos.z);
           if (d < b.radius + 0.35 && p.pos.y >= b.pos.y && p.pos.y <= b.pos.y + b.height) {
             if (p.eqDef.id === 'throwing_knife') {
@@ -285,6 +292,7 @@ export class CombatSystem {
               break;
             } else if (p.eqDef.id === 'semtex') {
               p.stuck = true;
+              p.stuckBot = b;
               p.vel.set(0, 0, 0);
               break;
             }
@@ -322,13 +330,15 @@ export class CombatSystem {
           }
         }
         p.mesh.position.copy(p.pos);
+      } else if (p.stuckBot && p.stuckBot.alive) {
+        p.pos.set(p.stuckBot.pos.x, p.stuckBot.pos.y + 1.15, p.stuckBot.pos.z);
+        p.mesh.position.copy(p.pos);
       }
 
       if (p.fuse <= 0 || p.age > 6) {
         this.detonateProjectile(p, { bots, player, onHitBot, onPlayerDamage });
         this.scene.remove(p.mesh);
-        p.mesh.geometry.dispose();
-        p.mesh.material.dispose();
+        disposeObject3D(p.mesh);
         this.projectiles.splice(i, 1);
       }
     }
@@ -342,17 +352,17 @@ export class CombatSystem {
       if (f.tick <= 0) {
         f.tick = 0.45;
         for (const b of bots) {
-          if (!b.alive) continue;
+          if (!isEnemyTarget(b, f.ownerTeam || 'blue')) continue;
           if (Math.hypot(b.pos.x - f.pos.x, b.pos.z - f.pos.z) <= f.radius) {
             b.burnTimer = 2.0;
+            b.burnTick = 0.4;
             onHitBot(b, 20, false, 'Incendiaria');
           }
         }
       }
       if (f.life <= 0) {
         this.scene.remove(f.mesh);
-        f.mesh.geometry.dispose();
-        f.mesh.material.dispose();
+        disposeObject3D(f.mesh);
         this.fireZones.splice(i, 1);
       }
     }
@@ -366,6 +376,7 @@ export class CombatSystem {
       }
       if (s.life <= 0) {
         this.scene.remove(s.mesh);
+        disposeObject3D(s.mesh);
         this.smokeZones.splice(i, 1);
       }
     }
@@ -375,7 +386,7 @@ export class CombatSystem {
     const eq = p.eqDef;
     if (eq.id === 'throwing_knife') return;
     if (eq.id === 'molotov') {
-      this.createFireZone(p.pos, eq.radius, eq.duration || 6);
+      this.createFireZone(p.pos, eq.radius, eq.duration || 6, p.ownerTeam);
       return;
     }
     if (eq.id === 'smoke') {
@@ -386,13 +397,13 @@ export class CombatSystem {
       audio.playFlashbang();
       this.spawnExplosionFx(p.pos, 4.5, '#f8fafc');
       for (const b of bots) {
-        if (!b.alive) continue;
+        if (!isEnemyTarget(b, p.ownerTeam)) continue;
         if (Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) <= eq.radius) {
           b.flashTimer = 3.2;
         }
       }
       const pd = player.pos.distanceTo(p.pos);
-      if (pd < eq.radius) {
+      if (pd < eq.radius && this.hasLineOfSight(player.pos, p.pos, false)) {
         player.flashIntensity = Math.min(1, (1 - pd / eq.radius) * 0.95);
       }
       return;
@@ -400,7 +411,7 @@ export class CombatSystem {
     if (eq.id === 'stun') {
       this.spawnExplosionFx(p.pos, 6.0, '#38bdf8');
       for (const b of bots) {
-        if (!b.alive) continue;
+        if (!isEnemyTarget(b, p.ownerTeam)) continue;
         if (Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) <= eq.radius) {
           b.stunTimer = 3.5;
           onHitBot(b, eq.damage, false, eq.name);
@@ -412,8 +423,7 @@ export class CombatSystem {
     // Explosive (F1 Frag, Semtex)
     this.spawnExplosionFx(p.pos, eq.radius, eq.id === 'semtex' ? '#facc15' : '#f97316');
     for (const b of bots) {
-      if (!b.alive) continue;
-      if (b.team === p.ownerTeam && !b.isZombie) continue;
+      if (!isEnemyTarget(b, p.ownerTeam)) continue;
       const d = Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z);
       if (d <= eq.radius) {
         const dmg = Math.round(eq.damage * (1 - d / (eq.radius * 1.15)));
@@ -430,7 +440,10 @@ export class CombatSystem {
   clearAll() {
     for (const list of [this.tracers, this.impacts, this.projectiles, this.fireZones, this.smokeZones]) {
       for (const it of list) {
-        if (it.mesh) this.scene.remove(it.mesh);
+        if (it.mesh) {
+          this.scene.remove(it.mesh);
+          disposeObject3D(it.mesh);
+        }
       }
       list.length = 0;
     }

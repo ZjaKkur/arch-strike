@@ -235,7 +235,11 @@ export function computeWeaponStats(weaponDef, customConfig) {
   let zoomFov = 58;
   let opticType = 'iron';
 
+  const barrelAttId = cfg.attachments?.barrel;
+  const hasIntegratedSilencer = barrelAttId === 'integrated_silencer';
+
   for (const slot of ATTACHMENT_SLOTS) {
+    if (slot.id === 'muzzle' && hasIntegratedSilencer) continue;
     const attId = cfg.attachments?.[slot.id];
     const att = getAttachment(slot.id, attId);
     if (!att) continue;
@@ -263,8 +267,7 @@ export function computeWeaponStats(weaponDef, customConfig) {
   }
 
   // Barrel with integrated silencer overrides muzzle sound suppression
-  const barrelDef = getAttachment('barrel', cfg.attachments?.barrel);
-  if (barrelDef?.suppressed) isSuppressed = true;
+  if (hasIntegratedSilencer) isSuppressed = true;
 
   damage = clamp(Math.round(damage), 6, 180);
   range = clamp(Math.round(range), 8, 220);

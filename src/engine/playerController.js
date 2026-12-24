@@ -209,9 +209,23 @@ export class PlayerController {
     this.moveAxis('x', this.vel.x * dt);
     this.moveAxis('z', this.vel.z * dt);
 
-    // Move vertically & resolve ground/ramps
+    // Move vertically & resolve ceilings + ground/ramps
+    const prevY = this.pos.y;
+    const bodyHeight = this.sliding ? 1.0 : this.crouching ? 1.25 : 1.8;
     this.pos.y += this.vel.y * dt;
-    const groundY = sampleGroundHeight(this.mapData, this.pos.x, this.pos.z, this.pos.y);
+    if (this.vel.y > 0) {
+      for (const c of this.mapData.colliders) {
+        if (prevY + bodyHeight <= c.minY + 0.08 && this.pos.y + bodyHeight > c.minY) {
+          const inX = this.pos.x + RADIUS * 0.85 > c.minX && this.pos.x - RADIUS * 0.85 < c.maxX;
+          const inZ = this.pos.z + RADIUS * 0.85 > c.minZ && this.pos.z - RADIUS * 0.85 < c.maxZ;
+          if (inX && inZ) {
+            this.pos.y = c.minY - bodyHeight - 0.01;
+            this.vel.y = 0;
+          }
+        }
+      }
+    }
+    const groundY = sampleGroundHeight(this.mapData, this.pos.x, this.pos.z, prevY);
     if (this.pos.y <= groundY) {
       this.pos.y = groundY;
       this.vel.y = 0;

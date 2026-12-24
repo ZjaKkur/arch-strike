@@ -1,5 +1,5 @@
 // Catálogo completo de armas, cuerpo a cuerpo, equipamiento y rachas para Arch Strike Version 1
-// Incluye las 33 armas de referencia de Combat Arena + 7 armas adicionales (40 armas de fuego),
+// Incluye las 33 armas de referencia de Combat Arena + 11 armas adicionales (44 armas de fuego),
 // 6 armas cuerpo a cuerpo, 8 equipamientos (4 letales + 4 tácticos) y 3 rachas de bajas.
 
 export const WEAPON_CATEGORIES = [
@@ -22,7 +22,7 @@ export const RARITY_COLORS = {
 
 const mkZones = (receiver, barrel, stock, mag) => ({ receiver, barrel, stock, mag });
 
-// 40 armas de fuego (32 primarias + 8 secundarias)
+// 44 armas de fuego (36 primarias + 8 secundarias)
 export const WEAPON_CATALOG = [
   // ======================== RIFLES DE ASALTO (AR) ========================
   {

@@ -188,6 +188,7 @@ export class BotEntity {
     this.health = this.maxHealth;
     this.armor = this.isZombie ? 0 : 25;
     this.alive = true;
+    this.carryingFlag = null;
     this.ragdollTimer = 0;
     this.burnTimer = 0;
     this.flashTimer = 0;
@@ -299,7 +300,9 @@ export class BotEntity {
     if (goalX !== null && goalZ !== null) {
       const gd = Math.hypot(goalX - this.pos.x, goalZ - this.pos.z);
       let steerX = goalX, steerZ = goalZ;
-      if (gd > 14 && ctx.mapData.waypoints.length > 0 && !this.isZombie) {
+      const needWaypoints = ctx.mapData.waypoints.length > 0
+        && (this.isZombie ? (!canSee && gd > 8) : gd > 14);
+      if (needWaypoints) {
         if (this.waypointIdx < 0 || this.stuckTimer > 0.7) {
           this.waypointIdx = pickNearestWaypoint(ctx.mapData.waypoints, this.pos.x, this.pos.z);
           this.stuckTimer = 0;
@@ -313,7 +316,7 @@ export class BotEntity {
             let bestScore = Infinity;
             for (const ni of wp.neighbors) {
               const nw = ctx.mapData.waypoints[ni];
-              const s = Math.hypot(nw.x - goalX, nw.z - goalZ) + Math.random() * 8;
+              const s = Math.hypot(nw.x - goalX, nw.z - goalZ) + Math.random() * (this.isZombie ? 4 : 8);
               if (s < bestScore) { bestScore = s; bestN = ni; }
             }
             this.waypointIdx = bestN;

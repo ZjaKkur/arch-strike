@@ -74,7 +74,7 @@ export function renderArmory(container, actions) {
         ${isEq ? `<div style="height:68px;display:grid;place-items:center;"><div style="width:42px;height:42px;border-radius:10px;background:${item.color};box-shadow:0 0 18px ${item.color}66;"></div></div>`
           : (thumb ? `<img class="w-card-img" src="${thumb}" alt="${item.name}" />` : '<div style="height:78px;"></div>')}
         <div class="w-card-foot">
-          ${!unlocked ? `<span class="w-card-price">◈ ${(item.price / 1000).toFixed(item.price % 1000 === 0 ? 0 : 1)}K</span>` : ''}
+          ${!unlocked ? `<span class="w-card-price">🔒 ◈ ${(item.price / 1000).toFixed(item.price % 1000 === 0 ? 0 : 1)}K</span>` : ''}
           <div class="w-card-name">${item.name}</div>
           ${stats ? `
             <div class="w-card-bars">

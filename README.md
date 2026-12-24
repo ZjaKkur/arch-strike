@@ -85,7 +85,7 @@ arch-strike --browser                      # Alternativa Chromium/Firefox
 | `E` | Interactuar en Zombies (Caja Misteriosa, Pack-a-Punch, Perks) |
 | `5` / `6` / `7` | Activar Rachas (UAV / Dron Mortero / AC-130) |
 | `Tab` | Marcador |
-| `Alt` (en HUD GTA V) | Rueda de Armas |
+| `B` / `Alt` (en HUD GTA V) | Rueda Rápida de Armas |
 | `ESC` / `P` | Pausa |
 | `F11` | Pantalla Completa |
 | `Ctrl + Q` | Salir (ventana Arch) |

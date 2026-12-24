@@ -12,17 +12,25 @@ import {
   saveBlueprint, deleteBlueprint,
 } from '../state/gameState.js';
 import { invalidateWeaponThumbnail } from '../weapons/weaponThumbnailer.js';
+import { escapeHtml } from '../utils/dispose3d.js';
 
 let gsTab = 'attachments'; // attachments | paint | extras
 let gsSlot = 'optic';
 let gsPaintZone = 'receiver';
+let lastWeaponId = null;
 
 export function renderGunsmith(container, armoryScene, weaponId, actions) {
   const def = getWeaponDef(weaponId) || getWeaponDef('m4a1');
   const st = getState();
   const cfg = JSON.parse(JSON.stringify(getWeaponConfig(def.id)));
   const isMelee = def.slot === 'melee';
-  if (isMelee && gsTab === 'attachments') gsTab = 'paint';
+  if (lastWeaponId !== def.id) {
+    lastWeaponId = def.id;
+    gsTab = isMelee ? 'paint' : 'attachments';
+    gsSlot = 'optic';
+  } else if (isMelee && gsTab === 'attachments') {
+    gsTab = 'paint';
+  }
 
   const stats = computeWeaponStats(def, cfg);
   armoryScene.setWeapon(def, cfg, st.settings.performanceMode);
@@ -36,8 +44,11 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
 
   let tabBody = '';
   if (gsTab === 'attachments' && !isMelee) {
+    const hasIntSil = cfg.attachments?.barrel === 'integrated_silencer';
     const slotButtons = ATTACHMENT_SLOTS.map((sl) => {
-      const cur = getAttachment(sl.id, cfg.attachments?.[sl.id]);
+      const cur = sl.id === 'muzzle' && hasIntSil
+        ? { name: 'Integrado (Cañón)' }
+        : getAttachment(sl.id, cfg.attachments?.[sl.id]);
       return `
         <button class="gs-slot-btn ${gsSlot === sl.id ? 'active' : ''}" data-gs-slot="${sl.id}">
           <span>${sl.short}</span>
@@ -45,6 +56,9 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
         </button>
       `;
     }).join('');
+    const intNotice = gsSlot === 'muzzle' && hasIntSil
+      ? `<div style="padding:7px 9px;border-radius:6px;background:rgba(234,179,8,0.14);border:1px solid rgba(234,179,8,0.4);font-size:11px;color:var(--amber);">El Cañón Integrado Silenciado ya incluye supresor y omite aditamentos de boca extra.</div>`
+      : '';
     const opts = getAttachmentsForSlot(gsSlot, def.category).map((a) => {
       const active = (cfg.attachments?.[gsSlot] || '') === a.id;
       return `
@@ -59,6 +73,7 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
     }).join('');
     tabBody = `
       <div class="slot-selector">${slotButtons}</div>
+      ${intNotice}
       <div class="gs-scroll">${opts}</div>
     `;
   } else if (gsTab === 'paint') {
@@ -119,16 +134,16 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
         </div>
         <div style="font-size:10px;font-weight:800;color:var(--muted);letter-spacing:1px;margin-top:10px;">BLUEPRINTS GUARDADOS</div>
         <div style="display:flex;gap:5px;">
-          <input id="gs-bp-name" placeholder="Nombre blueprint..." style="flex:1;padding:6px 8px;border-radius:5px;background:var(--bg-2);border:1px solid var(--line);font-size:11px;" />
+          <input id="gs-bp-name" maxlength="24" placeholder="Nombre blueprint..." style="flex:1;padding:6px 8px;border-radius:5px;background:var(--bg-2);border:1px solid var(--line);font-size:11px;" />
           <button class="btn-primary-sm" id="gs-bp-save">Guardar</button>
         </div>
         <div style="display:flex;flex-direction:column;gap:4px;">
           ${bps.length ? bps.map((b) => `
             <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:var(--bg-2);border-radius:5px;border:1px solid var(--line);font-size:11px;">
-              <span>${b.name}</span>
+              <span>${escapeHtml(b.name)}</span>
               <div style="display:flex;gap:4px;">
-                <button class="chip-btn" data-bp-load="${b.name}">Cargar</button>
-                <button class="chip-btn" data-bp-del="${b.name}" style="color:#f87171;">✕</button>
+                <button class="chip-btn" data-bp-load="${escapeHtml(b.name)}">Cargar</button>
+                <button class="chip-btn" data-bp-del="${escapeHtml(b.name)}" style="color:#f87171;">✕</button>
               </div>
             </div>
           `).join('') : '<div style="font-size:11px;color:var(--muted);">Sin blueprints guardados aún.</div>'}
