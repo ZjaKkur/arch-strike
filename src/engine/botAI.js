@@ -18,8 +18,50 @@ const BOT_NAMES = [
   'Zero', 'Blaze', 'Titan', 'Raptor', 'Phoenix', 'Cobra', 'Nova', 'Apex',
 ];
 
+let sharedBlobGeo = null;
+let sharedBlobMat = null;
+
+function getSharedBlobShadow() {
+  if (sharedBlobGeo && sharedBlobMat) return { geo: sharedBlobGeo, mat: sharedBlobMat };
+  if (typeof document === 'undefined') return null;
+  const size = 64;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0.52)');
+  grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.24)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  sharedBlobGeo = new THREE.PlaneGeometry(1.18, 1.18);
+  sharedBlobGeo.rotateX(-Math.PI / 2);
+  sharedBlobGeo.userData.sharedAsset = true;
+  sharedBlobMat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  sharedBlobMat.userData.sharedAsset = true;
+  return { geo: sharedBlobGeo, mat: sharedBlobMat };
+}
+
 function makeHumanoidMesh(opts = {}) {
-  const { isZombie = false, zombieType = 'walker', team = 'red', weaponId = 'm4a1', perf = false } = opts;
+  const {
+    isZombie = false,
+    zombieType = 'walker',
+    team = 'red',
+    weaponId = 'm4a1',
+    perf = false,
+    castShadows = false,
+    shadowMode = 'off',
+  } = opts;
   const g = new THREE.Group();
 
   const Mat = perf ? THREE.MeshLambertMaterial : THREE.MeshStandardMaterial;
@@ -45,24 +87,32 @@ function makeHumanoidMesh(opts = {}) {
   const mDark = new Mat({ color: '#1f2329' });
   const mVisor = new THREE.MeshBasicMaterial({ color: visorCol });
 
+  const shadowMeshes = [];
+  const registerBodyPart = (mesh) => {
+    mesh.castShadow = castShadows;
+    mesh.receiveShadow = false;
+    shadowMeshes.push(mesh);
+    return mesh;
+  };
+
   // Legs
-  const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.78, 0.24), mDark);
+  const leftLeg = registerBodyPart(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.78, 0.24), mDark));
   leftLeg.position.set(-0.14, 0.39, 0);
   g.add(leftLeg);
-  const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.78, 0.24), mDark);
+  const rightLeg = registerBodyPart(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.78, 0.24), mDark));
   rightLeg.position.set(0.14, 0.39, 0);
   g.add(rightLeg);
 
-  // Torso + tactical vest
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.68, 0.30), mBody);
+  // Torso + tactical vest (vest skips shadow casting to avoid overlapping shadow draw calls)
+  const torso = registerBodyPart(new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.68, 0.30), mBody));
   torso.position.set(0, 1.12, 0);
   g.add(torso);
   const vest = new THREE.Mesh(new THREE.BoxGeometry(0.60, 0.44, 0.34), mAccent);
   vest.position.set(0, 1.16, 0);
   g.add(vest);
 
-  // Head + helmet + glowing visor / zombie eyes
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.36), mSkin);
+  // Head + helmet + glowing visor / zombie eyes (helmet skips shadow casting)
+  const head = registerBodyPart(new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.36), mSkin));
   head.position.set(0, 1.66, 0);
   g.add(head);
   if (!isZombie) {
@@ -82,8 +132,8 @@ function makeHumanoidMesh(opts = {}) {
   }
 
   // Arms
-  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.56, 0.18), mBody);
-  const armR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.56, 0.18), mBody);
+  const armL = registerBodyPart(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.56, 0.18), mBody));
+  const armR = registerBodyPart(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.56, 0.18), mBody));
   if (isZombie) {
     armL.position.set(-0.36, 1.28, -0.22);
     armL.rotation.x = Math.PI * 0.42;
@@ -113,17 +163,32 @@ function makeHumanoidMesh(opts = {}) {
     g.add(marker);
   }
 
+  // Lightweight shared blob shadow for ultra_low / performance presets
+  let blobShadow = null;
+  const blobAssets = getSharedBlobShadow();
+  if (blobAssets) {
+    blobShadow = new THREE.Mesh(blobAssets.geo, blobAssets.mat);
+    blobShadow.position.set(0, 0.025, 0);
+    blobShadow.renderOrder = -1;
+    blobShadow.castShadow = false;
+    blobShadow.receiveShadow = false;
+    blobShadow.visible = shadowMode === 'blob';
+    blobShadow.userData.isBlobShadow = true;
+    blobShadow.userData.sharedAsset = true;
+    g.add(blobShadow);
+  }
+
   g.scale.setScalar(scale);
 
-  // Collect materials for thermal FLIR highlight
+  // Collect materials for thermal FLIR highlight (exclude blob shadows!)
   const thermalMats = [];
   g.traverse((o) => {
-    if (o.isMesh && o.material && o.material.color) {
+    if (o.isMesh && o.material && o.material.color && !o.userData?.isBlobShadow) {
       thermalMats.push({ mesh: o, origMat: o.material });
     }
   });
 
-  return { group: g, leftLeg, rightLeg, armL, armR, head, torso, thermalMats };
+  return { group: g, leftLeg, rightLeg, armL, armR, head, torso, thermalMats, blobShadow, shadowMeshes };
 }
 
 export class BotEntity {
@@ -176,10 +241,25 @@ export class BotEntity {
       team: this.team,
       weaponId: this.weaponId,
       perf: Boolean(opts.perf),
+      castShadows: Boolean(opts.castShadows),
+      shadowMode: opts.shadowMode || (opts.castShadows ? 'low' : 'off'),
     });
     this.mesh = rig.group;
     this.rig = rig;
     this.mesh.userData.botRef = this;
+  }
+
+  setShadowMode(mode) {
+    const dynamic = mode === 'low' || mode === 'medium' || mode === 'high';
+    if (this.rig.blobShadow) {
+      this.rig.blobShadow.visible = mode === 'blob' && this.alive;
+    }
+    if (this.rig.shadowMeshes) {
+      for (const m of this.rig.shadowMeshes) {
+        m.castShadow = dynamic;
+        m.receiveShadow = false;
+      }
+    }
   }
 
   spawnAt(x, y, z) {

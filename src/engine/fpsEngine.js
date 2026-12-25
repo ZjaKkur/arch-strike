@@ -1,6 +1,13 @@
 // Motor principal FPS 3D con Three.js: escena del mundo + escena separada de viewmodel (sin clipping),
-// ADS alineado a opticEyePoint, mira telescópica/térmica FLIR, rachas, presets ThinkPad T420 y bucle HUD.
+// pipeline PBR/IBL, skydome, sombras PCFSoft/blob, EffectComposer opcional, escalado dinámico y benchmark real.
 import * as THREE from 'three';
+import { Pass } from 'three/examples/jsm/postprocessing/Pass.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import { buildMap } from '../maps/mapBuilder.js';
 import { buildWeaponModel } from '../weapons/weaponBuilder.js';
 import { WEAPON_BY_ID, MELEE_BY_ID, EQUIPMENT_BY_ID, WEAPON_CATALOG } from '../weapons/weaponCatalog.js';
@@ -12,6 +19,28 @@ import { BotEntity, pickZombieTypeForWave } from './botAI.js';
 import { ModeManager } from './modeManager.js';
 import { audio } from '../audio/audioEngine.js';
 import { disposeObject3D } from '../utils/dispose3d.js';
+import { probeHardware } from './hardwareProbe.js';
+import { PerfMonitor } from './perfMonitor.js';
+import { setupWorldLighting } from './lightingRig.js';
+
+class ViewmodelRenderPass extends Pass {
+  constructor(scene, camera) {
+    super();
+    this.scene = scene;
+    this.camera = camera;
+    this.needsSwap = false;
+  }
+
+  render(renderer, _writeBuffer, readBuffer) {
+    const prevAutoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    // Set render target BEFORE clearDepth so depth clears on the composer buffer
+    renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
+    renderer.clearDepth();
+    renderer.render(this.scene, this.camera);
+    renderer.autoClear = prevAutoClear;
+  }
+}
 
 export class FpsEngine {
   constructor(container, callbacks = {}) {
@@ -20,13 +49,28 @@ export class FpsEngine {
     this.state = getState();
     const s = this.state.settings;
 
+    this.hw = probeHardware();
+    this.perfMonitor = new PerfMonitor();
+    this.lightingRig = null;
+    this.composer = null;
+    this.fxaaPass = null;
+    this.bloomPass = null;
+    this.composerSig = '';
+
+    const wantMsaa = s.antialiasMode === 'msaa' && s.postProcessing === 'off';
     this.renderer = new THREE.WebGLRenderer({
-      antialias: Boolean(s.antialias),
+      antialias: wantMsaa,
       powerPreference: s.performanceMode ? 'low-power' : 'default',
     });
+    this.msaaCreated = wantMsaa;
     this.renderer.autoClear = false;
+    this.renderer.info.autoReset = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.shadowMap.enabled = Boolean(s.shadows);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.shadowMap.enabled = s.shadows === 'low' || s.shadows === 'medium' || s.shadows === 'high';
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -41,11 +85,15 @@ export class FpsEngine {
     this.camera.add(this.flashlight);
     this.camera.add(this.flashlight.target);
 
-    // Viewmodel lights
-    this.vmScene.add(new THREE.AmbientLight(0xe2e8f0, 1.35));
-    const vmKey = new THREE.DirectionalLight(0xffffff, 1.9);
+    // Viewmodel lights (calibrated for ACESFilmic + PBR camos)
+    this.vmHemi = new THREE.HemisphereLight(0xe0f2fe, 0x334155, 1.05);
+    this.vmScene.add(this.vmHemi);
+    const vmKey = new THREE.DirectionalLight(0xfffaf0, 1.75);
     vmKey.position.set(1.5, 2.2, 2.0);
     this.vmScene.add(vmKey);
+    const vmFill = new THREE.DirectionalLight(0xcbd5e1, 0.9);
+    vmFill.position.set(-1.2, 0.6, 1.8);
+    this.vmScene.add(vmFill);
 
     this.thermalBotMat = new THREE.MeshBasicMaterial({ color: '#ff6a00' });
     this.thermalActive = false;
@@ -90,16 +138,25 @@ export class FpsEngine {
     this.wheelVecX = 0;
     this.wheelVecY = 0;
 
-    // Loop & state
+    // Loop, telemetry & dynamic scaling state
     this.running = false;
     this.paused = false;
     this.matchRewarded = false;
     this.rafId = null;
-    this.fpsAccum = 0;
-    this.fpsFrames = 0;
-    this.fps = 60;
+    this.fps = 0;
     this.lastFrameTime = 0;
+    this.prevWallTime = 0;
     this.lastHudPush = 0;
+    this.frameCounter = 0;
+    this.lastCalls = 0;
+    this.lastTris = 0;
+    this.activeRenderScale = s.renderScale || 0.85;
+    this.dynParticleMult = 1.0;
+    this.dynFogMult = 1.0;
+    this.shadowCadence = s.shadows === 'low' ? 2 : 1;
+    this.dynBelowTimer = 0;
+    this.dynAboveTimer = 0;
+    this.benchBaseYaw = 0;
     this.pointerLocked = false;
     this.dragLook = false;
     this.lastPointerX = 0;
@@ -115,22 +172,51 @@ export class FpsEngine {
     audio.setVolumes({ master: s.audioMaster, sfx: s.audioSfx, muted: s.audioMuted });
     audio.unlock();
 
-    this.mapData = buildMap(mapId, { performanceMode: s.performanceMode });
+    this.activeRenderScale = s.renderScale || 0.85;
+    this.dynParticleMult = 1.0;
+    this.dynFogMult = 1.0;
+    this.shadowCadence = s.shadows === 'low' ? 2 : 1;
+    this.dynBelowTimer = 0;
+    this.dynAboveTimer = 0;
+    this.frameCounter = 0;
+    this.perfMonitor.reset();
+
+    const useDynamicShadows = s.shadows === 'low' || s.shadows === 'medium' || s.shadows === 'high';
+    const maxAniso = Math.min(s.anisotropy || 1, this.hw.maxAnisotropy || 1);
+
+    this.mapData = buildMap(mapId, {
+      performanceMode: s.performanceMode,
+      textureQuality: s.textureQuality || 512,
+      anisotropy: maxAniso,
+      castShadows: useDynamicShadows,
+      propDensity: s.propDensity || 'medium',
+      lodBias: s.lodBias || 1.0,
+    });
     this.scene.background = new THREE.Color(this.mapData.def.skyColor);
-    this.scene.fog = new THREE.Fog(this.mapData.def.fogColor, this.mapData.def.fogNear, Math.min(this.mapData.def.fogFar, s.viewDistance || 220));
+    this.scene.fog = new THREE.Fog(
+      this.mapData.def.fogColor,
+      this.mapData.def.fogNear,
+      Math.min(this.mapData.def.fogFar, s.viewDistance || 220)
+    );
     this.scene.add(this.mapData.group);
     this.scene.add(this.camera);
 
-    // Map lighting
-    const hemi = new THREE.HemisphereLight(this.mapData.def.skyColor, '#4a4337', 0.95);
-    this.scene.add(hemi);
-    const sun = new THREE.DirectionalLight(this.mapData.def.sunColor, 1.5);
-    sun.position.set(45, 72, 35);
-    sun.castShadow = Boolean(s.shadows);
-    this.scene.add(sun);
+    // PBR/IBL lighting, skydome & calibrated PCFSoft shadows
+    this.lightingRig = setupWorldLighting(this.scene, this.renderer, this.mapData.def, this.mapData, s, this.hw);
+    if (this.lightingRig.envRT) {
+      this.vmScene.environment = this.lightingRig.envRT.texture;
+      if ('environmentIntensity' in this.vmScene) {
+        this.vmScene.environmentIntensity = s.iblQuality === 'high' ? 0.68 : 0.48;
+      }
+      this.vmHemi.intensity = 0.68;
+    } else {
+      this.vmScene.environment = null;
+      this.vmHemi.intensity = 1.15;
+    }
 
     this.player = new PlayerController(this.mapData, this.camera, s);
     this.combat = new CombatSystem(this.scene, this.mapData);
+    this.combat.setParticleBudget(s.particles !== false, s.particleBudget ?? 64, 1.0);
     this.mode = new ModeManager(modeId, this.mapData, this.scene, {
       zombieBots,
       timeLimit: s.matchTimeLimit || 480,
@@ -153,6 +239,9 @@ export class FpsEngine {
       : this.mapData.teamSpawns.blue;
     const sp = playerSpawnPool[0] || [0, 0, 20];
     this.player.spawnAt(sp[0], sp[1] || 0, sp[2], 0, 0);
+    if (this.lightingRig.useShadowMap) {
+      this.lightingRig.updateSunShadowFrustum(this.player.pos);
+    }
 
     // Spawn bots based on mode
     this.spawnInitialBots(modeId, zombieBots);
@@ -166,8 +255,11 @@ export class FpsEngine {
     this.paused = false;
     this.matchRewarded = false;
     this.running = true;
-    this.lastFrameTime = performance.now();
     this.resize();
+    this.configureComposer();
+    const now = performance.now();
+    this.lastFrameTime = now;
+    this.prevWallTime = now;
     this.requestLoop();
     this.pushHud(true);
   }
@@ -193,6 +285,8 @@ export class FpsEngine {
   spawnInitialBots(modeId, zombieBots) {
     const s = this.state.settings;
     const perf = s.performanceMode;
+    const shadowMode = s.shadows || 'off';
+    const castShadows = shadowMode === 'low' || shadowMode === 'medium' || shadowMode === 'high';
     const totalBots = Math.max(4, Math.min(20, s.botCount || 10));
     const gunPool = ['m4a1', 'akm', 'mp5', 'scar_h', 'r700', 'p90', 'm16a4', 'r870', 'm249'];
 
@@ -206,6 +300,8 @@ export class FpsEngine {
           weaponId: gunPool[i % gunPool.length],
           difficulty: 'normal',
           perf,
+          shadowMode,
+          castShadows,
         });
         const sp = this.mapData.teamSpawns.blue[(i + 1) % this.mapData.teamSpawns.blue.length];
         b.spawnAt(sp[0] + (i - 1) * 1.6, sp[1] || 0, sp[2]);
@@ -228,6 +324,8 @@ export class FpsEngine {
           difficulty: s.botDifficulty,
           brMode: true,
           perf,
+          shadowMode,
+          castShadows,
         });
         b.ffaEnemy = true;
         b.spawnAt(sp[0] + jitter, sp[1] || 0, sp[2] - jitter);
@@ -247,6 +345,8 @@ export class FpsEngine {
           weaponId: gunPool[i % gunPool.length],
           difficulty: s.botDifficulty,
           perf,
+          shadowMode,
+          castShadows,
         });
         b.ffaEnemy = true;
         b.spawnAt(sp[0] + jitter, sp[1] || 0, sp[2] - jitter);
@@ -261,7 +361,9 @@ export class FpsEngine {
     // Blue allies (half - 1 because player is Blue)
     for (let i = 0; i < half - 1; i++) {
       const sp = this.mapData.teamSpawns.blue[(i + 1) % this.mapData.teamSpawns.blue.length];
-      const b = new BotEntity(i, { team: 'blue', weaponId: gunPool[i % gunPool.length], difficulty: s.botDifficulty, perf });
+      const b = new BotEntity(i, {
+        team: 'blue', weaponId: gunPool[i % gunPool.length], difficulty: s.botDifficulty, perf, shadowMode, castShadows,
+      });
       b.spawnAt(sp[0], sp[1] || 0, sp[2]);
       this.scene.add(b.mesh);
       this.bots.push(b);
@@ -269,7 +371,9 @@ export class FpsEngine {
     // Red enemies
     for (let i = 0; i < half; i++) {
       const sp = this.mapData.teamSpawns.red[i % this.mapData.teamSpawns.red.length];
-      const b = new BotEntity(half + i, { team: 'red', weaponId: gunPool[(i + 2) % gunPool.length], difficulty: s.botDifficulty, perf });
+      const b = new BotEntity(half + i, {
+        team: 'red', weaponId: gunPool[(i + 2) % gunPool.length], difficulty: s.botDifficulty, perf, shadowMode, castShadows,
+      });
       b.spawnAt(sp[0], sp[1] || 0, sp[2]);
       this.scene.add(b.mesh);
       this.bots.push(b);
@@ -277,6 +381,9 @@ export class FpsEngine {
   }
 
   spawnZombie(wave) {
+    const s = this.state.settings;
+    const shadowMode = s.shadows || 'off';
+    const castShadows = shadowMode === 'low' || shadowMode === 'medium' || shadowMode === 'high';
     const zType = pickZombieTypeForWave(wave);
     const waveMult = 1 + (wave - 1) * 0.22;
     const b = new BotEntity(Math.floor(Math.random() * 100000), {
@@ -285,7 +392,9 @@ export class FpsEngine {
       isZombie: true,
       zombieType: zType,
       waveMult,
-      perf: this.state.settings.performanceMode,
+      perf: s.performanceMode,
+      shadowMode,
+      castShadows,
     });
     const list = this.mapData.teamSpawns.red;
     const sp = list[Math.floor(Math.random() * list.length)];
@@ -310,11 +419,14 @@ export class FpsEngine {
     const cfg = entry.pap
       ? { ...entry.config, camo: 'dark_matter', finish: 'neon' }
       : entry.config;
+    const s = this.state.settings;
 
     this.vmGroup = new THREE.Group();
     this.vmWeaponMesh = buildWeaponModel(entry.def, cfg, {
-      performanceMode: this.state.settings.performanceMode,
+      performanceMode: s.performanceMode,
       showLaserBeam: true,
+      textureQuality: s.textureQuality || 512,
+      anisotropy: Math.min(s.anisotropy || 1, this.hw.maxAnisotropy || 1),
     });
     this.vmGroup.add(this.vmWeaponMesh);
 
@@ -341,15 +453,100 @@ export class FpsEngine {
     return this.slots[this.activeSlotIdx];
   }
 
+  disposeComposer() {
+    if (this.composer) {
+      this.composer.renderTarget1?.dispose?.();
+      this.composer.renderTarget2?.dispose?.();
+      if (Array.isArray(this.composer.passes)) {
+        for (const p of this.composer.passes) {
+          p.dispose?.();
+        }
+      }
+      this.composer = null;
+    }
+    this.fxaaPass = null;
+    this.bloomPass = null;
+    this.composerSig = '';
+  }
+
+  configureComposer() {
+    const s = this.state.settings;
+    // Strict anti-contradiction rule: NEVER use EffectComposer on ultra_low, performance, or balanced
+    const disallowComposer = s.graphicsPreset === 'ultra_low'
+      || s.graphicsPreset === 'performance'
+      || s.graphicsPreset === 'balanced';
+    const wantPost = !disallowComposer && (s.postProcessing === 'light' || s.postProcessing === 'ultra');
+    const wantFxaa = !disallowComposer && s.antialiasMode === 'fxaa';
+
+    if (!wantPost && !wantFxaa) {
+      this.disposeComposer();
+      return;
+    }
+
+    const sig = `${s.postProcessing}|${wantFxaa ? 'fxaa' : 'no'}|${wantPost ? 'post' : 'no'}`;
+    if (this.composer && this.composerSig === sig) {
+      this.updateComposerSize();
+      return;
+    }
+
+    this.disposeComposer();
+    const bufSize = new THREE.Vector2();
+    this.renderer.getDrawingBufferSize(bufSize);
+    const bw = Math.max(1, bufSize.x);
+    const bh = Math.max(1, bufSize.y);
+
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(new ViewmodelRenderPass(this.vmScene, this.vmCamera));
+
+    if (s.postProcessing === 'ultra') {
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(bw, bh), 0.16, 0.32, 0.92);
+      this.composer.addPass(this.bloomPass);
+    }
+
+    this.composer.addPass(new OutputPass());
+
+    if (wantFxaa) {
+      this.fxaaPass = new ShaderPass(FXAAShader);
+      this.fxaaPass.uniforms.resolution.value.set(1 / bw, 1 / bh);
+      this.composer.addPass(this.fxaaPass);
+    }
+
+    this.composerSig = sig;
+  }
+
+  updateComposerSize() {
+    if (!this.composer) return;
+    const bufSize = new THREE.Vector2();
+    this.renderer.getDrawingBufferSize(bufSize);
+    const bw = Math.max(1, bufSize.x);
+    const bh = Math.max(1, bufSize.y);
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(w, h);
+    if (this.bloomPass) this.bloomPass.setSize(bw, bh);
+    if (this.fxaaPass?.uniforms?.resolution) {
+      this.fxaaPass.uniforms.resolution.value.set(1 / bw, 1 / bh);
+    }
+  }
+
   clearWorld() {
     this.running = false;
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.perfMonitor.cancelBenchmark();
     this.setThermalOverlay(false);
     if (this.combat) this.combat.clearAll();
     if (this.mode) this.mode.dispose();
+    this.vmScene.environment = null;
+    if (this.lightingRig) {
+      this.lightingRig.dispose();
+      this.lightingRig = null;
+    }
+    this.disposeComposer();
     while (this.scene.children.length > 0) {
       const child = this.scene.children[0];
       this.scene.remove(child);
@@ -779,7 +976,7 @@ export class FpsEngine {
 
   resize() {
     const s = this.state.settings;
-    const scale = Math.max(0.45, Math.min(1.0, s.renderScale || 0.85));
+    const scale = Math.max(0.45, Math.min(1.0, this.activeRenderScale || s.renderScale || 0.85));
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5) * scale);
@@ -790,6 +987,58 @@ export class FpsEngine {
     this.camera.updateProjectionMatrix();
     this.vmCamera.aspect = w / Math.max(1, h);
     this.vmCamera.updateProjectionMatrix();
+    this.updateComposerSize();
+  }
+
+  updateDynamicScaling(wallDt) {
+    const s = this.state.settings;
+    if (!s.dynamicScaling || this.paused || this.perfMonitor.getBenchmarkPhase()) return;
+    const curFps = this.perfMonitor.fps;
+    if (!curFps || curFps <= 0) return;
+
+    const targetFps = s.dynamicTargetFps || 60;
+    const minScale = Math.min(0.55, s.renderScale || 0.85);
+    const maxScale = s.renderScale || 0.85;
+
+    if (curFps < targetFps * 0.90) {
+      this.dynBelowTimer += wallDt;
+      this.dynAboveTimer = 0;
+      if (this.dynBelowTimer >= 2.4) {
+        this.dynBelowTimer = 0;
+        let changed = false;
+        const nextScale = Math.max(minScale, +(this.activeRenderScale - 0.05).toFixed(2));
+        if (nextScale < this.activeRenderScale) {
+          this.activeRenderScale = nextScale;
+          changed = true;
+        }
+        this.dynParticleMult = Math.max(0.4, +(this.dynParticleMult - 0.15).toFixed(2));
+        this.dynFogMult = Math.max(0.75, +(this.dynFogMult - 0.05).toFixed(2));
+        this.shadowCadence = Math.min(3, this.shadowCadence + 1);
+        if (this.combat) this.combat.setParticleBudget(s.particles !== false, s.particleBudget ?? 64, this.dynParticleMult);
+        if (changed) this.resize();
+      }
+    } else if (curFps >= targetFps * 0.98) {
+      this.dynAboveTimer += wallDt;
+      this.dynBelowTimer = 0;
+      if (this.dynAboveTimer >= 5.0) {
+        this.dynAboveTimer = 0;
+        let changed = false;
+        const nextScale = Math.min(maxScale, +(this.activeRenderScale + 0.05).toFixed(2));
+        if (nextScale > this.activeRenderScale) {
+          this.activeRenderScale = nextScale;
+          changed = true;
+        }
+        this.dynParticleMult = Math.min(1.0, +(this.dynParticleMult + 0.15).toFixed(2));
+        this.dynFogMult = Math.min(1.0, +(this.dynFogMult + 0.05).toFixed(2));
+        const baseCadence = s.shadows === 'low' ? 2 : 1;
+        this.shadowCadence = Math.max(baseCadence, this.shadowCadence - 1);
+        if (this.combat) this.combat.setParticleBudget(s.particles !== false, s.particleBudget ?? 64, this.dynParticleMult);
+        if (changed) this.resize();
+      }
+    } else {
+      this.dynBelowTimer = Math.max(0, this.dynBelowTimer - wallDt * 0.5);
+      this.dynAboveTimer = Math.max(0, this.dynAboveTimer - wallDt * 0.5);
+    }
   }
 
   requestLoop() {
@@ -800,23 +1049,60 @@ export class FpsEngine {
       const maxFps = this.state.settings.maxFps || 0;
       if (maxFps > 0 && now - this.lastFrameTime < 1000 / maxFps - 1.5) return;
 
-      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+      // Uncapped real wall-clock dt (fixes v1.0 20 FPS clamp bug!)
+      const wallDt = Math.max(0.0001, (now - this.lastFrameTime) / 1000);
       this.lastFrameTime = now;
+      this.prevWallTime = now;
 
-      this.fpsAccum += dt;
-      this.fpsFrames += 1;
-      if (this.fpsAccum >= 0.4) {
-        this.fps = Math.round(this.fpsFrames / this.fpsAccum);
-        this.fpsAccum = 0;
-        this.fpsFrames = 0;
+      // Capped simulation dt keeps physics & movement stable during hitches
+      const simDt = Math.min(0.05, Math.max(0.001, wallDt));
+
+      // Record previous frame's real multipass draw calls & triangles alongside real wallDt
+      if (this.frameCounter > 0 && wallDt < 5.0) {
+        this.perfMonitor.recordFrame(wallDt, this.lastCalls, this.lastTris);
+        this.fps = this.perfMonitor.fps || Math.round((1 / wallDt) * 10) / 10;
+      }
+
+      // Deterministic benchmark camera sweep, ADS, and bursts
+      const benchPhase = this.perfMonitor.getBenchmarkPhase();
+      if (benchPhase && this.player && !this.paused) {
+        const p = benchPhase.phase === 'warmup'
+          ? 0
+          : Math.min(1, benchPhase.phaseElapsedSec / Math.max(0.1, benchPhase.sampleSec));
+        this.player.yaw = this.benchBaseYaw + Math.sin(p * Math.PI * 2) * 0.48;
+        this.player.pitch = Math.sin(p * Math.PI * 4) * 0.08;
+        this.isAds = benchPhase.phase === 'sampling' && p > 0.35 && p < 0.58;
+        this.firing = benchPhase.phase === 'sampling' && ((p > 0.14 && p < 0.22) || (p > 0.66 && p < 0.75));
       }
 
       if (!this.paused) {
-        this.tick(dt);
+        this.tick(simDt);
       }
 
+      this.updateDynamicScaling(Math.min(0.25, wallDt));
       this.render();
-      if (now - this.lastHudPush > 55) {
+      this.frameCounter += 1;
+
+      if (this.perfMonitor.isBenchmarkSamplingDone()) {
+        this.isAds = false;
+        this.firing = false;
+        const report = this.perfMonitor.finishBenchmark({
+          vramCtx: this.getVramCtx(),
+          settings: this.state.settings,
+          hardware: this.hw,
+          extra: {
+            mapId: this.mapData?.id || 'unknown',
+            modeId: this.mode?.modeId || 'unknown',
+            botsCount: this.bots.length,
+            activeRenderScale: this.activeRenderScale,
+            shadowMapSize: this.lightingRig?.shadowMapSize || 0,
+            composerActive: Boolean(this.composer),
+            msaaCreated: Boolean(this.msaaCreated),
+          },
+        });
+        this.cb.onBenchmarkComplete?.(report);
+        this.pushHud(true);
+      } else if (now - this.lastHudPush > 55) {
         this.lastHudPush = now;
         this.pushHud(false);
       }
@@ -880,7 +1166,7 @@ export class FpsEngine {
       this.tacticalState.count = this.tacticalState.def.count || 2;
     }
 
-    // Recoil recovery & FOV ADS lerp + live viewDistance sync
+    // Recoil recovery & FOV ADS lerp + live viewDistance/LOD sync
     this.recoilPitch *= Math.pow(0.06, dt);
     this.recoilKickZ *= Math.pow(0.02, dt);
     const adsTarget = this.isAds && !this.reloading && w?.slot !== 'melee' ? 1 : 0;
@@ -893,8 +1179,18 @@ export class FpsEngine {
     const desiredFar = s.viewDistance || 220;
     if (this.camera.far !== desiredFar) {
       this.camera.far = desiredFar;
-      if (this.scene.fog && this.mapData) {
-        this.scene.fog.far = Math.min(this.mapData.def.fogFar, desiredFar);
+    }
+    if (this.scene.fog && this.mapData) {
+      this.scene.fog.far = Math.min(this.mapData.def.fogFar, desiredFar) * this.dynFogMult;
+    }
+    if (this.mapData?.detailProps?.length && (this.frameCounter % 6 === 0)) {
+      const lodDist = (85 / Math.max(0.5, s.lodBias || 1.0)) * this.dynFogMult;
+      const lodDistSq = lodDist * lodDist;
+      for (const prop of this.mapData.detailProps) {
+        if (!prop.userData?.isDetailProp) continue;
+        // Keep interior soffits visible at all times (never pop out a house ceiling)
+        if (prop.position.y > 3.5 && this.mapData.def.envType === 'interior') continue;
+        prop.visible = prop.position.distanceToSquared(this.player.pos) <= lodDistSq;
       }
     }
     this.camera.rotation.x = Math.max(-1.46, Math.min(1.46, this.camera.rotation.x + this.recoilPitch));
@@ -1152,11 +1448,99 @@ export class FpsEngine {
     }
   }
 
+  getVramCtx() {
+    return {
+      renderer: this.renderer,
+      scene: this.scene,
+      vmScene: this.vmScene,
+      composer: this.composer,
+      msaaActive: Boolean(this.msaaCreated && !this.composer),
+      shadowMapSize: this.lightingRig?.shadowMapSize || 0,
+    };
+  }
+
+  getPerfStats(forceVram = false) {
+    const s = this.state.settings;
+    return {
+      ...this.perfMonitor.getStats(this.getVramCtx(), forceVram),
+      activeRenderScale: this.activeRenderScale,
+      configuredRenderScale: s.renderScale,
+      shadowCadence: this.shadowCadence,
+      shadowMapSize: this.lightingRig?.shadowMapSize || 0,
+      composerActive: Boolean(this.composer),
+      msaaCreated: Boolean(this.msaaCreated),
+    };
+  }
+
+  runBenchmark({ warmupSec = 1.5, sampleSec = 3.5, label = 'manual' } = {}) {
+    if (!this.running || !this.player) return Promise.resolve(null);
+    if (this.paused) this.togglePause(false);
+    this.isAds = false;
+    this.firing = false;
+    this.activeRenderScale = this.state.settings.renderScale || 0.85;
+    this.dynParticleMult = 1.0;
+    this.dynFogMult = 1.0;
+    this.shadowCadence = this.state.settings.shadows === 'low' ? 2 : 1;
+    this.resize();
+    this.benchBaseYaw = this.player.yaw || 0;
+    return this.perfMonitor.startBenchmark({
+      warmupSec,
+      sampleSec,
+      scenario: {
+        label,
+        mapId: this.mapData?.id || 'unknown',
+        modeId: this.mode?.modeId || 'unknown',
+        botsCount: this.bots.length,
+        preset: this.state.settings.graphicsPreset,
+      },
+    });
+  }
+
+  applyLiveSettings() {
+    const s = this.state.settings;
+    this.activeRenderScale = s.renderScale || 0.85;
+    this.dynParticleMult = 1.0;
+    this.dynFogMult = 1.0;
+    this.shadowCadence = s.shadows === 'low' ? 2 : 1;
+    if (this.combat) {
+      this.combat.setParticleBudget(s.particles !== false, s.particleBudget ?? 64, 1.0);
+    }
+    for (const b of this.bots) {
+      b.setShadowMode(s.shadows || 'off');
+    }
+    if (this.scene.fog && this.mapData) {
+      this.scene.fog.far = Math.min(this.mapData.def.fogFar, s.viewDistance || 220);
+    }
+    this.camera.far = s.viewDistance || 220;
+    this.camera.updateProjectionMatrix();
+    this.resize();
+    this.configureComposer();
+  }
+
   render() {
-    this.renderer.clear();
-    this.renderer.render(this.scene, this.camera);
-    this.renderer.clearDepth();
-    this.renderer.render(this.vmScene, this.vmCamera);
+    // Single reset per frame so renderer.info reports TRUE multipass totals (shadows + world + viewmodel + post)
+    this.renderer.info.reset();
+
+    if (this.lightingRig?.skydome) {
+      this.lightingRig.skydome.position.copy(this.camera.position);
+    }
+    if (this.lightingRig?.useShadowMap && this.player && (this.frameCounter % this.shadowCadence === 0)) {
+      this.lightingRig.updateSunShadowFrustum(this.player.pos);
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    if (this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.setRenderTarget(null);
+      this.renderer.clear();
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.clearDepth();
+      this.renderer.render(this.vmScene, this.vmCamera);
+    }
+
+    this.lastCalls = this.renderer.info.render.calls;
+    this.lastTris = this.renderer.info.render.triangles;
   }
 
   pushHud(force = false) {
@@ -1164,9 +1548,22 @@ export class FpsEngine {
     const w = this.getActiveWeapon();
     const isScoped = w?.stats?.opticType === 'scope' || w?.stats?.opticType === 'thermal';
     const fmtCarrier = (c) => (c === 'player' ? 'TÚ' : c?.name || null);
+    const bp = this.perfMonitor.getBenchmarkPhase();
+    const benchStatus = bp
+      ? {
+        active: true,
+        phase: bp.phase,
+        progress: bp.phase === 'warmup'
+          ? bp.elapsedSec / Math.max(0.1, bp.warmupSec)
+          : bp.phaseElapsedSec / Math.max(0.1, bp.sampleSec),
+      }
+      : { active: false, phase: 'idle', progress: 0 };
+
     this.cb.onHudUpdate({
       force,
       fps: this.fps,
+      activeRenderScalePct: Math.round((this.activeRenderScale || this.state.settings.renderScale || 0.85) * 100),
+      benchStatus,
       modeId: this.mode.modeId,
       mapDef: this.mapData.def,
       health: Math.round(this.player.health),

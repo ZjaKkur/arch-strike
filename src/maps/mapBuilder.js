@@ -5,78 +5,103 @@ import { MAP_BY_ID } from './mapCatalog.js';
 
 const texCache = new Map();
 
-function makeTileTexture(key, base, accent, pattern = 'grid') {
-  if (texCache.has(key)) return texCache.get(key);
+function makeTileTexture(key, base, accent, pattern = 'grid', texSize = 256, anisotropy = 1) {
+  const size = [256, 512, 1024].includes(Number(texSize)) ? Number(texSize) : 256;
+  const cacheKey = `${key}|sz:${size}`;
+  if (texCache.has(cacheKey)) {
+    const cached = texCache.get(cacheKey);
+    if (cached && cached.anisotropy !== anisotropy) {
+      cached.anisotropy = Math.max(1, anisotropy || 1);
+      cached.needsUpdate = true;
+    }
+    return cached;
+  }
   // Support headless Node verification where document may not exist
   if (typeof document === 'undefined') return null;
 
-  const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d');
+  const s = size / 256;
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, size, size);
 
+  const hash01 = (n) => {
+    const x = Math.sin(n) * 43758.5453123;
+    return x - Math.floor(x);
+  };
+
   if (pattern === 'sandstone') {
-    for (let y = 0; y < size; y += 32) {
-      ctx.fillStyle = (y / 32) % 2 === 0 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.05)';
-      ctx.fillRect(0, y, size, 30);
+    const rowH = 32 * s;
+    for (let y = 0; y < size; y += rowH) {
+      const idx = Math.round(y / rowH);
+      ctx.fillStyle = idx % 2 === 0 ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.05)';
+      ctx.fillRect(0, y, size, rowH - 2 * s);
       ctx.strokeStyle = accent;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2 * s;
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(size, y);
       ctx.stroke();
-      const offset = (y / 32) % 2 === 0 ? 0 : 32;
-      for (let x = offset; x < size; x += 64) {
+      const offset = idx % 2 === 0 ? 0 : 32 * s;
+      for (let x = offset; x < size; x += 64 * s) {
         ctx.beginPath();
         ctx.moveTo(x, y);
-        ctx.lineTo(x, y + 32);
+        ctx.lineTo(x, y + rowH);
         ctx.stroke();
+      }
+    }
+    if (size >= 512) {
+      // Subtle mineral grain for sharper HiDPI PBR look
+      for (let i = 0; i < 600; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,250,235,0.05)' : 'rgba(50,35,15,0.06)';
+        ctx.fillRect(hash01(i * 12.9898 + 1.23) * size, hash01(i * 78.233 + 4.56) * size, 2 * s, 2 * s);
       }
     }
   } else if (pattern === 'crate') {
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 14;
-    ctx.strokeRect(7, 7, size - 14, size - 14);
-    ctx.lineWidth = 8;
+    ctx.lineWidth = 14 * s;
+    ctx.strokeRect(7 * s, 7 * s, size - 14 * s, size - 14 * s);
+    ctx.lineWidth = 8 * s;
     ctx.beginPath();
-    ctx.moveTo(14, 14);
-    ctx.lineTo(size - 14, size - 14);
-    ctx.moveTo(size - 14, 14);
-    ctx.lineTo(14, size - 14);
+    ctx.moveTo(14 * s, 14 * s);
+    ctx.lineTo(size - 14 * s, size - 14 * s);
+    ctx.moveTo(size - 14 * s, 14 * s);
+    ctx.lineTo(14 * s, size - 14 * s);
     ctx.stroke();
     ctx.strokeStyle = 'rgba(0,0,0,0.18)';
-    ctx.lineWidth = 2;
-    for (let y = 32; y < size; y += 32) {
+    ctx.lineWidth = 2 * s;
+    for (let y = 32 * s; y < size; y += 32 * s) {
       ctx.beginPath();
-      ctx.moveTo(16, y);
-      ctx.lineTo(size - 16, y);
+      ctx.moveTo(16 * s, y);
+      ctx.lineTo(size - 16 * s, y);
       ctx.stroke();
     }
   } else if (pattern === 'container') {
-    for (let x = 0; x < size; x += 24) {
-      ctx.fillStyle = (x / 24) % 2 === 0 ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.09)';
-      ctx.fillRect(x, 0, 12, size);
+    for (let x = 0; x < size; x += 24 * s) {
+      ctx.fillStyle = (Math.round(x / (24 * s))) % 2 === 0 ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.09)';
+      ctx.fillRect(x, 0, 12 * s, size);
     }
     ctx.strokeStyle = 'rgba(0,0,0,0.28)';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(5, 5, size - 10, size - 10);
+    ctx.lineWidth = 10 * s;
+    ctx.strokeRect(5 * s, 5 * s, size - 10 * s, size - 10 * s);
   } else if (pattern === 'asphalt') {
-    for (let i = 0; i < 900; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.12)';
-      ctx.fillRect((i * 73) % size, (i * 137) % size, 3, 3);
+    const dots = size >= 512 ? 1600 : 900;
+    for (let i = 0; i < dots; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.11)';
+      ctx.fillRect(hash01(i * 19.31 + 0.7) * size, hash01(i * 47.73 + 2.1) * size, 3 * s, 3 * s);
     }
   } else if (pattern === 'grass') {
-    for (let i = 0; i < 650; i++) {
+    const blades = size >= 512 ? 1100 : 650;
+    for (let i = 0; i < blades; i++) {
       ctx.fillStyle = i % 2 === 0 ? accent : 'rgba(0,0,0,0.08)';
-      ctx.fillRect((i * 59) % size, (i * 97) % size, 4, 8);
+      ctx.fillRect(hash01(i * 23.17 + 3.4) * size, hash01(i * 61.89 + 1.9) * size, 4 * s, 8 * s);
     }
   } else {
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 3;
-    for (let i = 0; i < size; i += 64) {
+    ctx.lineWidth = 3 * s;
+    for (let i = 0; i < size; i += 64 * s) {
       ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, size); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(size, i); ctx.stroke();
     }
@@ -86,23 +111,31 @@ function makeTileTexture(key, base, accent, pattern = 'grid') {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  texCache.set(key, tex);
+  tex.anisotropy = Math.max(1, anisotropy || 1);
+  texCache.set(cacheKey, tex);
   return tex;
 }
 
 function makeMat(texKey, color, accent, pattern, opts = {}) {
   const perf = Boolean(opts.performanceMode);
-  const map = makeTileTexture(texKey, color, accent, pattern);
+  const texSize = opts.textureQuality || 256;
+  const aniso = Math.max(1, opts.anisotropy || 1);
+  const map = makeTileTexture(texKey, color, accent, pattern, texSize, aniso);
   let matTex = map;
   if (map && (opts.repeatX || opts.repeatY)) {
     const rx = opts.repeatX || 1;
     const ry = opts.repeatY || 1;
-    const repKey = `${texKey}|rep:${rx}x${ry}`;
+    const repKey = `${texKey}|sz:${texSize}|rep:${rx}x${ry}`;
     if (texCache.has(repKey)) {
       matTex = texCache.get(repKey);
+      if (matTex.anisotropy !== aniso) {
+        matTex.anisotropy = aniso;
+        matTex.needsUpdate = true;
+      }
     } else {
       matTex = map.clone();
       matTex.repeat.set(rx, ry);
+      matTex.anisotropy = aniso;
       matTex.needsUpdate = true;
       texCache.set(repKey, matTex);
     }
@@ -120,43 +153,57 @@ function makeMat(texKey, color, accent, pattern, opts = {}) {
 }
 
 class MapBuilderCtx {
-  constructor(mapDef, perf = false) {
+  constructor(mapDef, opts = {}) {
+    const perf = Boolean(opts.performanceMode);
     this.mapDef = mapDef;
     this.perf = perf;
+    this.castShadows = opts.castShadows !== undefined ? Boolean(opts.castShadows) : !perf;
+    this.textureQuality = opts.textureQuality || (perf ? 256 : 512);
+    this.anisotropy = Math.max(1, opts.anisotropy || 1);
+    this.propDensity = opts.propDensity || (perf ? 'low' : 'medium');
+    this.lodBias = opts.lodBias || 1.0;
+
     this.group = new THREE.Group();
     this.colliders = [];
     this.ramps = [];
     this.waypoints = [];
     this.props = [];
+    this.detailProps = [];
     this.teamSpawns = { blue: [], red: [] };
     this.ffaSpawns = [];
     this.dominationZones = [];
     this.ctfFlags = { blue: new THREE.Vector3(), red: new THREE.Vector3() };
     this.lootSpots = [];
     this.zombieStations = {};
+    const mOpts = (extra = {}) => ({
+      performanceMode: perf,
+      textureQuality: this.textureQuality,
+      anisotropy: this.anisotropy,
+      ...extra,
+    });
     this.mats = {
-      sand: makeMat('sand', '#c9b185', '#a98e63', 'sandstone', { performanceMode: perf, repeatX: 2, repeatY: 1 }),
-      sandDark: makeMat('sandDark', '#a6895e', '#7f6743', 'sandstone', { performanceMode: perf, repeatX: 2, repeatY: 1 }),
-      sandFloor: makeMat('sandFloor', '#d4be92', '#bfa574', 'sandstone', { performanceMode: perf, repeatX: 16, repeatY: 16 }),
-      concrete: makeMat('concrete', '#78808a', '#5a616b', 'grid', { performanceMode: perf, repeatX: 2, repeatY: 2 }),
-      concreteFloor: makeMat('concreteFloor', '#5f6770', '#484f57', 'asphalt', { performanceMode: perf, repeatX: 14, repeatY: 14 }),
-      asphalt: makeMat('asphalt', '#3b4047', '#2b3036', 'asphalt', { performanceMode: perf, repeatX: 12, repeatY: 12 }),
-      grass: makeMat('grass', '#547342', '#64854f', 'grass', { performanceMode: perf, repeatX: 18, repeatY: 18 }),
-      crate: makeMat('crate', '#9b7448', '#5e4327', 'crate', { performanceMode: perf }),
-      rustMetal: makeMat('rustMetal', '#7c4c34', '#522e1d', 'container', { performanceMode: perf }),
-      rustFloor: makeMat('rustFloor', '#b07b51', '#8c5f3b', 'asphalt', { performanceMode: perf, repeatX: 14, repeatY: 14 }),
-      contBlue: makeMat('contBlue', '#2b547e', '#1a3552', 'container', { performanceMode: perf, repeatX: 2, repeatY: 1 }),
-      contRed: makeMat('contRed', '#8b2f2f', '#5c1e1e', 'container', { performanceMode: perf, repeatX: 2, repeatY: 1 }),
-      contGreen: makeMat('contGreen', '#2d6a4f', '#1b4332', 'container', { performanceMode: perf, repeatX: 2, repeatY: 1 }),
-      contYellow: makeMat('contYellow', '#b5892a', '#7c5c19', 'container', { performanceMode: perf, repeatX: 2, repeatY: 1 }),
-      houseA: makeMat('houseA', '#e8d9a8', '#c4b17a', 'grid', { performanceMode: perf }),
-      houseB: makeMat('houseB', '#d8e2ea', '#9fb1c0', 'grid', { performanceMode: perf }),
-      busYellow: makeMat('busYellow', '#eab308', '#ca8a04', 'grid', { performanceMode: perf }),
-      roofDark: makeMat('roofDark', '#3c434d', '#242930', 'grid', { performanceMode: perf }),
-      whiteWall: makeMat('whiteWall', '#dfd6c7', '#bfb39f', 'sandstone', { performanceMode: perf, repeatX: 2, repeatY: 1 }),
-      terracotta: makeMat('terracotta', '#b56547', '#82432c', 'grid', { performanceMode: perf }),
-      steel: makeMat('steel', '#4b5563', '#374151', 'grid', { performanceMode: perf, metalness: 0.55, roughness: 0.45 }),
-      woodDoor: makeMat('woodDoor', '#6b4728', '#422914', 'crate', { performanceMode: perf }),
+      sand: makeMat('sand', '#c9b185', '#a98e63', 'sandstone', mOpts({ repeatX: 2, repeatY: 1 })),
+      sandDark: makeMat('sandDark', '#a6895e', '#7f6743', 'sandstone', mOpts({ repeatX: 2, repeatY: 1 })),
+      sandFloor: makeMat('sandFloor', '#d4be92', '#bfa574', 'sandstone', mOpts({ repeatX: 16, repeatY: 16 })),
+      concrete: makeMat('concrete', '#78808a', '#5a616b', 'grid', mOpts({ repeatX: 2, repeatY: 2 })),
+      concreteFloor: makeMat('concreteFloor', '#5f6770', '#484f57', 'asphalt', mOpts({ repeatX: 14, repeatY: 14 })),
+      asphalt: makeMat('asphalt', '#3b4047', '#2b3036', 'asphalt', mOpts({ repeatX: 12, repeatY: 12 })),
+      grass: makeMat('grass', '#547342', '#64854f', 'grass', mOpts({ repeatX: 18, repeatY: 18 })),
+      crate: makeMat('crate', '#9b7448', '#5e4327', 'crate', mOpts()),
+      rustMetal: makeMat('rustMetal', '#7c4c34', '#522e1d', 'container', mOpts({ metalness: 0.42, roughness: 0.62 })),
+      rustFloor: makeMat('rustFloor', '#b07b51', '#8c5f3b', 'asphalt', mOpts({ repeatX: 14, repeatY: 14 })),
+      contBlue: makeMat('contBlue', '#2b547e', '#1a3552', 'container', mOpts({ repeatX: 2, repeatY: 1, metalness: 0.35, roughness: 0.56 })),
+      contRed: makeMat('contRed', '#8b2f2f', '#5c1e1e', 'container', mOpts({ repeatX: 2, repeatY: 1, metalness: 0.35, roughness: 0.56 })),
+      contGreen: makeMat('contGreen', '#2d6a4f', '#1b4332', 'container', mOpts({ repeatX: 2, repeatY: 1, metalness: 0.35, roughness: 0.56 })),
+      contYellow: makeMat('contYellow', '#b5892a', '#7c5c19', 'container', mOpts({ repeatX: 2, repeatY: 1, metalness: 0.35, roughness: 0.56 })),
+      houseA: makeMat('houseA', '#e8d9a8', '#c4b17a', 'grid', mOpts()),
+      houseB: makeMat('houseB', '#d8e2ea', '#9fb1c0', 'grid', mOpts()),
+      busYellow: makeMat('busYellow', '#eab308', '#ca8a04', 'grid', mOpts({ metalness: 0.25, roughness: 0.45 })),
+      roofDark: makeMat('roofDark', '#4f5966', '#2e3540', 'grid', mOpts({ roughness: 0.78 })),
+      whiteWall: makeMat('whiteWall', '#dfd6c7', '#bfb39f', 'sandstone', mOpts({ repeatX: 2, repeatY: 1 })),
+      terracotta: makeMat('terracotta', '#b56547', '#82432c', 'grid', mOpts()),
+      steel: makeMat('steel', '#5b6573', '#374151', 'grid', mOpts({ metalness: 0.62, roughness: 0.38 })),
+      woodDoor: makeMat('woodDoor', '#6b4728', '#422914', 'crate', mOpts()),
       windowGlass: new THREE.MeshBasicMaterial({ color: '#1e3a5f', transparent: true, opacity: 0.5 }),
     };
   }
@@ -165,16 +212,29 @@ class MapBuilderCtx {
     const geo = new THREE.PlaneGeometry(size, size);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = this.castShadows;
     this.group.add(mesh);
+  }
+
+  addDetailTrim(x, y, z, w, h, d, mat, minDensity = 'medium') {
+    const rank = { low: 0, medium: 1, high: 2 };
+    if ((rank[this.propDensity] ?? 1) < (rank[minDensity] ?? 1)) return null;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, y + h / 2, z);
+    mesh.castShadow = false;
+    mesh.receiveShadow = this.castShadows;
+    mesh.userData.isDetailProp = true;
+    this.group.add(mesh);
+    this.detailProps.push(mesh);
+    return mesh;
   }
 
   addBox(x, y, z, w, h, d, mat, opts = {}) {
     // y is BOTTOM of the box for crystal-clear placement
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     mesh.position.set(x, y + h / 2, z);
-    mesh.castShadow = !this.perf && h >= 1.5;
-    mesh.receiveShadow = !this.perf;
+    mesh.castShadow = this.castShadows && opts.collide !== false && h >= 1.2;
+    mesh.receiveShadow = this.castShadows;
     this.group.add(mesh);
 
     if (opts.collide !== false) {
@@ -219,7 +279,7 @@ class MapBuilderCtx {
     mesh.position.set(x, y0 + (yStart + yEnd) / 2 - 0.175, z);
     if (axis === 'x') mesh.rotation.z = angle;
     else mesh.rotation.x = -angle;
-    mesh.receiveShadow = !this.perf;
+    mesh.receiveShadow = this.castShadows;
     this.group.add(mesh);
 
     this.ramps.push({
@@ -373,6 +433,16 @@ function buildDustArena(ctx) {
   ctx.addBox(-10, 0, -26, 3, 5.5, 3, ctx.mats.sandDark);
   ctx.addBox(10, 0, 26, 3, 5.5, 3, ctx.mats.sandDark);
 
+  // Purely visual architectural trims (collide: false — zero physics/waypoint changes)
+  ctx.addDetailTrim(0, 6.2, 0, 36, 0.45, 2.55, ctx.mats.sandDark, 'low');
+  ctx.addDetailTrim(-11, 6.65, 0, 14.4, 0.25, 2.7, ctx.mats.terracotta, 'medium');
+  ctx.addDetailTrim(11, 6.65, 0, 14.4, 0.25, 2.7, ctx.mats.terracotta, 'medium');
+  ctx.addDetailTrim(-10, 5.5, -26, 3.6, 0.38, 3.6, ctx.mats.sand, 'medium');
+  ctx.addDetailTrim(10, 5.5, 26, 3.6, 0.38, 3.6, ctx.mats.sand, 'medium');
+  ctx.addDetailTrim(28, 6.2, -14, 2.9, 0.32, 22.4, ctx.mats.terracotta, 'high');
+  ctx.addDetailTrim(-28, 6.2, -12, 2.9, 0.32, 22.4, ctx.mats.terracotta, 'high');
+  ctx.addDetailTrim(34, 2.2, -37.2, 18.2, 0.28, 0.45, ctx.mats.sand, 'high');
+
   ctx.teamSpawns = {
     blue: [[0, 0, 38], [-12, 0, 38], [12, 0, 38], [-24, 0, 38], [24, 0, 38], [0, 0, 32]],
     red: [[0, 0, -38], [-14, 0, -38], [14, 0, -38], [-26, 0, -38], [26, 0, -38], [0, 0, -30]],
@@ -420,14 +490,23 @@ function buildNuketown2099(ctx) {
     ctx.addBox(5.6, 0, hz - zSign * 5.2, 6.2, 4.0, 1.2, wallMat);
     // Floor 2 deck
     ctx.addBox(0, 3.8, hz, 19.2, 0.4, 11.4, ctx.mats.roofDark);
+    // Bright interior ceiling soffit & beams so inside ceilings are never pitch-black
+    ctx.addDetailTrim(0, 3.73, hz, 16.7, 0.07, 11.36, ctx.mats.whiteWall, 'low');
+    ctx.addDetailTrim(0, 3.59, hz - 3.0, 16.7, 0.14, 0.34, ctx.mats.woodDoor, 'medium');
+    ctx.addDetailTrim(0, 3.59, hz, 16.7, 0.14, 0.34, ctx.mats.woodDoor, 'medium');
+    ctx.addDetailTrim(0, 3.59, hz + 3.0, 16.7, 0.14, 0.34, ctx.mats.woodDoor, 'medium');
     // Balcony parapet facing center
     ctx.addBox(-5.5, 4.2, hz - zSign * 5.2, 6.2, 1.2, 0.8, wallMat);
     ctx.addBox(5.5, 4.2, hz - zSign * 5.2, 6.2, 1.2, 0.8, wallMat);
-    // Roof overhang
+    // Roof overhang + light underside soffit + eave lintel
     ctx.addBox(0, 7.6, hz, 20.5, 0.6, 12.2, ctx.mats.roofDark);
+    ctx.addDetailTrim(0, 7.53, hz, 19.6, 0.07, 11.4, ctx.mats.whiteWall, 'low');
+    ctx.addDetailTrim(0, 7.56, hz - zSign * 6.0, 20.7, 0.22, 0.36, ctx.mats.whiteWall, 'medium');
     // Back corner walls on 2nd floor
     ctx.addBox(-9, 4.2, hz, 1.2, 3.4, 11, wallMat);
     ctx.addBox(9, 4.2, hz, 1.2, 3.4, 11, wallMat);
+    // Doorway lintel trim (purely visual)
+    ctx.addDetailTrim(0, 3.45, hz - zSign * 5.2, 5.2, 0.35, 1.42, ctx.mats.whiteWall, 'high');
     // Ramp up from backyard
     ctx.addRamp(11.6, 0, hz + zSign * 0.5, 4.2, 11, zSign > 0 ? 0 : 4.2, zSign > 0 ? 4.2 : 0, 'z', ctx.mats.steel);
     // Garage side cover
@@ -741,7 +820,7 @@ function buildBlackoutIsland(ctx) {
 
 export function buildMap(mapId, options = {}) {
   const mapDef = MAP_BY_ID[mapId] || MAP_BY_ID.dust_arena;
-  const ctx = new MapBuilderCtx(mapDef, Boolean(options.performanceMode));
+  const ctx = new MapBuilderCtx(mapDef, options);
 
   switch (mapDef.id) {
     case 'dust_arena': buildDustArena(ctx); break;
@@ -757,6 +836,7 @@ export function buildMap(mapId, options = {}) {
     id: mapDef.id,
     def: mapDef,
     group: ctx.group,
+    detailProps: ctx.detailProps,
     colliders: ctx.colliders,
     ramps: ctx.ramps,
     waypoints: ctx.waypoints,

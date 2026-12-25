@@ -1,9 +1,10 @@
-// Menú Configuración con 5 pestañas: HUD (selector tema + diseñador de mira), Gráficos (perfiles ThinkPad T420),
+// Menú Configuración con 5 pestañas: HUD (selector tema + diseñador de mira), Gráficos (5 perfiles + control granular + benchmark),
 // Controles, Audio y Juego (bots, sandbox, importar/exportar JSON, reinicio).
 import {
   getState, saveState, resetState, HUD_THEMES, GRAPHICS_PRESETS,
-  applyGraphicsPreset, exportStateJson, importStateJson,
+  applyGraphicsPreset, updateCustomGraphicsSetting, exportStateJson, importStateJson,
 } from '../state/gameState.js';
+import { probeHardware } from '../engine/hardwareProbe.js';
 import { buildCrosshairHtml } from './hudUI.js';
 import { audio } from '../audio/audioEngine.js';
 import { escapeHtml } from '../utils/dispose3d.js';
@@ -19,10 +20,44 @@ const CH_STYLE_LABELS = [
   ['dynamic', 'Dinámica'],
 ];
 
+const AA_LABELS = [
+  ['off', 'Desactivado'],
+  ['msaa', 'MSAA Nativo'],
+  ['fxaa', 'FXAA'],
+];
+
+const SHADOW_LABELS = [
+  ['off', 'Sin sombras'],
+  ['blob', 'Blob ligera'],
+  ['low', 'Bajas (1K)'],
+  ['medium', 'Medias (2K)'],
+  ['high', 'Altas (2K+)'],
+];
+
+const IBL_LABELS = [
+  ['off', 'Off'],
+  ['low', 'Baja'],
+  ['high', 'Alta'],
+];
+
+const DENSITY_LABELS = [
+  ['low', 'Baja'],
+  ['medium', 'Media'],
+  ['high', 'Alta'],
+];
+
+const POST_LABELS = [
+  ['off', 'Off'],
+  ['light', 'Ligero'],
+  ['ultra', 'Ultra (Bloom)'],
+];
+
 export function renderSettings(container, actions) {
   const st = getState();
   const s = st.settings;
   const ch = s.crosshair;
+  const hw = probeHardware();
+  const lastBench = actions.getLastBenchmark?.() || null;
 
   let bodyHtml = '';
   if (setTab === 'hud') {
@@ -81,35 +116,151 @@ export function renderSettings(container, actions) {
       <div class="ch-preview-box">${buildCrosshairHtml(ch, false, ch.style === 'dynamic' ? 4 : 0)}</div>
     `;
   } else if (setTab === 'graphics') {
+    const recPreset = GRAPHICS_PRESETS[hw.recommendedPreset] || GRAPHICS_PRESETS.balanced;
+    const isCustom = s.graphicsPreset === 'custom';
+    const postLocked = s.graphicsPreset === 'ultra_low' || s.graphicsPreset === 'performance' || s.graphicsPreset === 'balanced';
+    const benchSummaryHtml = lastBench
+      ? `<div class="bench-summary-line">Último: <strong>${lastBench.metrics.fpsAvg} FPS</strong> avg • p95 low <strong>${lastBench.metrics.fpsP95Low}</strong> • 1% low <strong>${lastBench.metrics.fps1Low}</strong> • ${lastBench.metrics.drawCallsAvg} draws • ${lastBench.metrics.trianglesAvg} tris • VRAM est. ${lastBench.memory.estVramMB} MB</div>`
+      : `<div class="bench-summary-line" style="color:var(--muted);">Aún no se ha ejecutado un benchmark en esta sesión.</div>`;
+
     bodyHtml = `
-      <div class="panel-title"><span>Perfiles de Rendimiento (Optimizado ThinkPad T420 / Intel HD 3000)</span></div>
-      <div class="hud-theme-cards">
+      <div class="hw-probe-banner">
+        <div class="hw-probe-main">
+          <div>
+            <div class="hw-probe-title">Hardware detectado: <span>${escapeHtml(hw.summaryLabel)}</span></div>
+            <div class="hw-probe-meta">
+              MAX_TEX ${hw.maxTextureSize} • Aniso máx. ${hw.maxAnisotropy}x • MSAA ${hw.maxSamples}x •
+              HalfFloat ${hw.halfFloatColorBuffer ? 'Sí' : 'No'}
+              ${hw.isSoftwareRenderer ? ' • <b class="tag-warn">Software</b>' : ''}
+              ${hw.isLegacyGpu ? ' • <b class="tag-warn">Legacy</b>' : ''}
+            </div>
+          </div>
+          <button class="btn-primary-sm" id="btn-apply-hw-rec">Aplicar Recomendado (${escapeHtml(recPreset.label.split(' (')[0])})</button>
+        </div>
+        ${hw.isIntegratedOnWindows ? `<div class="hw-optimus-warn">Aviso Windows: se detectó GPU integrada o renderizador por software. Para máximo rendimiento en laptops Optimus (ej. ThinkPad P50 / Quadro M2000M), asigna el navegador/ejecutable a la GPU dedicada en Configuración de Gráficos de Windows.</div>` : ''}
+      </div>
+
+      <div class="panel-title">
+        <span>Perfiles Gráficos (5 Niveles Escalables)</span>
+        <span class="preset-status-badge ${isCustom ? 'custom' : ''}">${isCustom ? 'Estado: Personalizado' : `Activo: ${escapeHtml(GRAPHICS_PRESETS[s.graphicsPreset]?.label.split(' (')[0] || s.graphicsPreset)}`}</span>
+      </div>
+      <div class="hud-theme-cards five-cols">
         ${Object.entries(GRAPHICS_PRESETS).map(([id, p]) => `
           <button class="hud-theme-card ${s.graphicsPreset === id ? 'active' : ''}" data-preset="${id}">
-            <strong style="font-size:13px;">${p.label}</strong>
-            <span style="font-size:10px;color:var(--muted);">Escala ${Math.round(p.renderScale * 100)}% • ${p.maxFps ? `${p.maxFps} FPS` : 'Sin límite'} • ${p.performanceMode ? 'Lambert rápido' : 'PBR'}</span>
+            <strong style="font-size:12px;">${escapeHtml(p.label)}</strong>
+            <span style="font-size:10px;color:var(--muted);line-height:1.3;">
+              ${Math.round(p.renderScale * 100)}% • AA ${p.antialiasMode.toUpperCase()} • Sombras ${p.shadows}<br/>
+              IBL ${p.iblQuality} • Tex ${p.textureQuality}px • ${p.maxFps ? `${p.maxFps} FPS` : 'Sin límite'}
+            </span>
           </button>
         `).join('')}
       </div>
+
+      <div class="panel-title"><span>Ajustes Granulares</span><span style="font-size:10px;color:var(--muted);text-transform:none;letter-spacing:0;">Texturas, sombras, IBL y MSAA se aplican al iniciar/reiniciar partida.</span></div>
       <div class="set-grid">
         <div class="set-field">
           <label>Escala de Render 3D <span>${Math.round(s.renderScale * 100)}%</span></label>
           <input type="range" id="set-scale" min="50" max="100" step="5" value="${Math.round(s.renderScale * 100)}" />
         </div>
         <div class="set-field">
+          <label>Antialiasing ${s.postProcessing !== 'off' ? '<small style="color:var(--amber);">FXAA auto</small>' : ''}</label>
+          <div class="chip-group">
+            ${AA_LABELS.map(([id, lbl]) => {
+              const disabled = id === 'msaa' && s.postProcessing !== 'off';
+              return `<button class="chip-btn ${s.antialiasMode === id ? 'active' : ''}" data-aa="${id}" ${disabled ? 'disabled title="Con post-procesado activo se usa FXAA para evitar conflicto MSAA."' : ''}>${lbl}</button>`;
+            }).join('')}
+          </div>
+        </div>
+        <div class="set-field">
+          <label>Calidad de Texturas</label>
+          <div class="chip-group">
+            ${[256, 512, 1024].map((q) => `<button class="chip-btn ${Number(s.textureQuality) === q ? 'active' : ''}" data-texq="${q}">${q}px</button>`).join('')}
+          </div>
+        </div>
+        <div class="set-field">
+          <label>Filtro Anisotrópico</label>
+          <div class="chip-group">
+            ${[1, 2, 4, 8, 16].map((a) => `<button class="chip-btn ${Number(s.anisotropy) === a ? 'active' : ''}" data-aniso="${a}">${a}x</button>`).join('')}
+          </div>
+        </div>
+        <div class="set-field">
+          <label>Sombras</label>
+          <div class="chip-group">
+            ${SHADOW_LABELS.map(([id, lbl]) => `<button class="chip-btn ${s.shadows === id ? 'active' : ''}" data-shadow="${id}">${lbl}</button>`).join('')}
+          </div>
+        </div>
+        <div class="set-field">
+          <label>Distancia de Sombras <span>${s.shadowDistance}m</span></label>
+          <input type="range" id="set-shdist" min="0" max="160" step="10" value="${s.shadowDistance}" />
+        </div>
+        <div class="set-field">
+          <label>Iluminación IBL (PMREM)</label>
+          <div class="chip-group">
+            ${IBL_LABELS.map(([id, lbl]) => `<button class="chip-btn ${s.iblQuality === id ? 'active' : ''}" data-ibl="${id}">${lbl}</button>`).join('')}
+          </div>
+        </div>
+        <div class="set-field">
+          <label>Densidad de Props / Detalle</label>
+          <div class="chip-group">
+            ${DENSITY_LABELS.map(([id, lbl]) => `<button class="chip-btn ${s.propDensity === id ? 'active' : ''}" data-density="${id}">${lbl}</button>`).join('')}
+          </div>
+        </div>
+        <div class="set-field">
+          <label>Sesgo LOD <span>${Number(s.lodBias).toFixed(2)}</span></label>
+          <input type="range" id="set-lodbias" min="0.6" max="1.8" step="0.1" value="${s.lodBias}" />
+        </div>
+        <div class="set-field">
+          <label>Partículas y Presupuesto <span>${s.particleBudget}</span></label>
+          <div class="chip-group">
+            <button class="chip-btn ${s.particles ? 'active' : ''}" id="tog-particles">${s.particles ? 'Activas' : 'Off'}</button>
+          </div>
+          <input type="range" id="set-pbudget" min="0" max="160" step="16" value="${s.particleBudget}" />
+        </div>
+        <div class="set-field">
+          <label>Post-Procesado ${postLocked ? '<small style="color:var(--muted);">Off en preset</small>' : ''}</label>
+          <div class="chip-group">
+            ${POST_LABELS.map(([id, lbl]) => `<button class="chip-btn ${s.postProcessing === id ? 'active' : ''}" data-post="${id}">${lbl}</button>`).join('')}
+          </div>
+        </div>
+        <div class="set-field">
+          <label>Distancia de Visión <span>${s.viewDistance}m</span></label>
+          <input type="range" id="set-vdist" min="90" max="320" step="10" value="${s.viewDistance}" />
+        </div>
+        <div class="set-field">
+          <label>Límite de FPS</label>
+          <div class="chip-group">
+            ${[0, 30, 45, 60, 120, 144].map((f) => `<button class="chip-btn ${Number(s.maxFps) === f ? 'active' : ''}" data-maxfps="${f}">${f === 0 ? 'Sin lím.' : f}</button>`).join('')}
+          </div>
+        </div>
+        <div class="set-field">
+          <label>Escalado Dinámico</label>
+          <div class="chip-group">
+            <button class="chip-btn ${s.dynamicScaling ? 'active' : ''}" id="tog-dynscale">${s.dynamicScaling ? 'Activado' : 'Desactivado'}</button>
+            ${[30, 45, 60].map((tf) => `<button class="chip-btn ${Number(s.dynamicTargetFps) === tf ? 'active' : ''}" data-dyntgt="${tf}">${tf} FPS</button>`).join('')}
+          </div>
+        </div>
+        <div class="set-field">
           <label>Campo de Visión (FOV) <span>${s.fov}°</span></label>
           <input type="range" id="set-fov" min="65" max="115" value="${s.fov}" />
         </div>
         <div class="set-field">
-          <label>Distancia de Visión <span>${s.viewDistance}m</span></label>
-          <input type="range" id="set-vdist" min="90" max="280" step="10" value="${s.viewDistance}" />
-        </div>
-        <div class="set-field">
-          <label>Ventana Arch Linux</label>
+          <label>UI y Ventana Arch Linux</label>
           <div class="chip-group">
-            <button class="btn-secondary" id="btn-arch-fs">Pantalla Completa (F11)</button>
+            <button class="chip-btn ${s.blurUI ? 'active' : ''}" id="tog-blur">Blur UI</button>
+            <button class="btn-secondary" id="btn-arch-fs">Pantalla Completa</button>
             <button class="btn-secondary" id="btn-arch-t420">1366×768</button>
           </div>
+        </div>
+      </div>
+
+      <div class="bench-panel">
+        <div>
+          <strong style="font-size:13px;color:var(--accent);">Benchmark Reproducible Multi-Equipo</strong>
+          ${benchSummaryHtml}
+        </div>
+        <div class="chip-group">
+          <button class="btn-primary-sm" id="btn-run-bench">Ejecutar Benchmark (1.5s + 3.5s)</button>
+          <button class="btn-secondary" id="btn-export-bench" ${lastBench ? '' : 'disabled'}>Exportar Último JSON</button>
         </div>
       </div>
     `;
@@ -194,7 +345,7 @@ export function renderSettings(container, actions) {
       <div class="set-nav">
         ${[
           ['hud', 'HUD y Mira'],
-          ['graphics', 'Gráficos y T420'],
+          ['graphics', 'Gráficos y Hardware'],
           ['controls', 'Controles'],
           ['audio', 'Audio'],
           ['game', 'Juego y Datos'],
@@ -218,6 +369,13 @@ export function renderSettings(container, actions) {
   container.querySelectorAll('[data-ch-style]').forEach((b) => {
     b.onclick = () => { ch.style = b.dataset.chStyle; saveState(); renderSettings(container, actions); };
   });
+
+  const applyCustom = (key, val, rerender = true) => {
+    updateCustomGraphicsSetting(key, val);
+    actions.onGraphicsChanged?.(key);
+    if (rerender) renderSettings(container, actions);
+  };
+
   const bindRange = (id, cb) => {
     const el = container.querySelector(id);
     if (el) {
@@ -228,9 +386,9 @@ export function renderSettings(container, actions) {
         if (span) {
           if (id === '#set-hud-op' || id === '#set-scale' || id === '#set-aud-master' || id === '#set-aud-sfx') span.textContent = `${el.value}%`;
           else if (id === '#set-fov') span.textContent = `${el.value}°`;
-          else if (id === '#set-vdist') span.textContent = `${el.value}m`;
-          else if (id === '#set-sens' || id === '#set-ads-sens') span.textContent = Number(el.value).toFixed(2);
-          else if (id === '#set-bots') span.textContent = `${el.value}`;
+          else if (id === '#set-vdist' || id === '#set-shdist') span.textContent = `${el.value}m`;
+          else if (id === '#set-sens' || id === '#set-ads-sens' || id === '#set-lodbias') span.textContent = Number(el.value).toFixed(2);
+          else if (id === '#set-bots' || id === '#set-pbudget') span.textContent = `${el.value}`;
         }
       };
     }
@@ -241,9 +399,12 @@ export function renderSettings(container, actions) {
   bindRange('#set-ch-gap', (v) => { ch.gap = v; renderSettings(container, actions); });
   bindRange('#set-ch-thick', (v) => { ch.thickness = v; renderSettings(container, actions); });
   bindRange('#set-hud-op', (v) => { s.hudOpacity = v / 100; });
-  bindRange('#set-scale', (v) => { s.renderScale = v / 100; });
+  bindRange('#set-scale', (v) => { applyCustom('renderScale', v / 100, false); });
+  bindRange('#set-shdist', (v) => { applyCustom('shadowDistance', v, false); });
+  bindRange('#set-lodbias', (v) => { applyCustom('lodBias', v, false); });
+  bindRange('#set-pbudget', (v) => { applyCustom('particleBudget', v, false); });
   bindRange('#set-fov', (v) => { s.fov = v; });
-  bindRange('#set-vdist', (v) => { s.viewDistance = v; });
+  bindRange('#set-vdist', (v) => { applyCustom('viewDistance', v, false); });
   bindRange('#set-sens', (v) => { s.sensitivity = v; });
   bindRange('#set-ads-sens', (v) => { s.adsSensMult = v; });
   bindRange('#set-aud-master', (v) => { s.audioMaster = v / 100; audio.setVolumes({ master: s.audioMaster }); });
@@ -261,9 +422,65 @@ export function renderSettings(container, actions) {
   tog('#tog-ads', () => { s.toggleAds = !s.toggleAds; });
   tog('#tog-mute', () => { s.audioMuted = !s.audioMuted; audio.setVolumes({ muted: s.audioMuted }); });
 
+  const togParticles = container.querySelector('#tog-particles');
+  if (togParticles) togParticles.onclick = () => applyCustom('particles', !s.particles);
+  const togDyn = container.querySelector('#tog-dynscale');
+  if (togDyn) togDyn.onclick = () => applyCustom('dynamicScaling', !s.dynamicScaling);
+  const togBlur = container.querySelector('#tog-blur');
+  if (togBlur) togBlur.onclick = () => applyCustom('blurUI', !s.blurUI);
+
+  const recBtn = container.querySelector('#btn-apply-hw-rec');
+  if (recBtn) {
+    recBtn.onclick = () => {
+      applyGraphicsPreset(hw.recommendedPreset);
+      actions.onGraphicsChanged?.('preset');
+      renderSettings(container, actions);
+    };
+  }
   container.querySelectorAll('[data-preset]').forEach((b) => {
-    b.onclick = () => { applyGraphicsPreset(b.dataset.preset); renderSettings(container, actions); };
+    b.onclick = () => {
+      applyGraphicsPreset(b.dataset.preset);
+      actions.onGraphicsChanged?.('preset');
+      renderSettings(container, actions);
+    };
   });
+  container.querySelectorAll('[data-aa]').forEach((b) => {
+    b.onclick = () => applyCustom('antialiasMode', b.dataset.aa);
+  });
+  container.querySelectorAll('[data-texq]').forEach((b) => {
+    b.onclick = () => applyCustom('textureQuality', Number(b.dataset.texq));
+  });
+  container.querySelectorAll('[data-aniso]').forEach((b) => {
+    b.onclick = () => applyCustom('anisotropy', Number(b.dataset.aniso));
+  });
+  container.querySelectorAll('[data-shadow]').forEach((b) => {
+    b.onclick = () => applyCustom('shadows', b.dataset.shadow);
+  });
+  container.querySelectorAll('[data-ibl]').forEach((b) => {
+    b.onclick = () => applyCustom('iblQuality', b.dataset.ibl);
+  });
+  container.querySelectorAll('[data-density]').forEach((b) => {
+    b.onclick = () => applyCustom('propDensity', b.dataset.density);
+  });
+  container.querySelectorAll('[data-post]').forEach((b) => {
+    b.onclick = () => applyCustom('postProcessing', b.dataset.post);
+  });
+  container.querySelectorAll('[data-maxfps]').forEach((b) => {
+    b.onclick = () => applyCustom('maxFps', Number(b.dataset.maxfps));
+  });
+  container.querySelectorAll('[data-dyntgt]').forEach((b) => {
+    b.onclick = () => applyCustom('dynamicTargetFps', Number(b.dataset.dyntgt));
+  });
+
+  const runBenchBtn = container.querySelector('#btn-run-bench');
+  if (runBenchBtn) {
+    runBenchBtn.onclick = () => actions.onBenchmarkRequest?.();
+  }
+  const expBenchBtn = container.querySelector('#btn-export-bench');
+  if (expBenchBtn) {
+    expBenchBtn.onclick = () => actions.onExportBenchmark?.();
+  }
+
   container.querySelectorAll('[data-diff]').forEach((b) => {
     b.onclick = () => { s.botDifficulty = b.dataset.diff; saveState(); renderSettings(container, actions); };
   });

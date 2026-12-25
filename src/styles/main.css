@@ -528,3 +528,45 @@ body.in-game .top-nav { display: none; }
   height: 110px; border-radius: 8px; background: #1e293b; border: 1px solid var(--line);
   position: relative; display: grid; place-items: center; margin-top: 8px;
 }
+
+/* ======================== STAGE 1: HARDWARE PROBE, 5 PRESETS & BENCHMARK ======================== */
+.hud-bench-badge {
+  position: absolute; top: 32px; right: 12px; font-size: 10px; font-weight: 900; letter-spacing: 0.8px;
+  color: #fde047; background: rgba(9, 13, 19, 0.86); border: 1px solid rgba(250, 204, 21, 0.55);
+  padding: 3px 8px; border-radius: 4px;
+}
+.hw-probe-banner {
+  padding: 11px 14px; border-radius: 8px; margin-bottom: 14px;
+  background: rgba(37, 99, 235, 0.12); border: 1px solid rgba(56, 189, 248, 0.35);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.hw-probe-main { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.hw-probe-title { font-size: 12px; font-weight: 800; color: var(--text); }
+.hw-probe-title span { color: var(--accent); }
+.hw-probe-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.tag-warn { color: var(--amber); }
+.hw-optimus-warn {
+  font-size: 11px; line-height: 1.35; color: #fde68a;
+  padding: 7px 10px; border-radius: 6px;
+  background: rgba(234, 179, 8, 0.12); border: 1px solid rgba(234, 179, 8, 0.42);
+}
+.preset-status-badge {
+  font-size: 10px; font-weight: 900; letter-spacing: 0.8px; padding: 3px 9px; border-radius: 999px;
+  background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.4); color: var(--accent);
+}
+.preset-status-badge.custom {
+  background: rgba(234, 179, 8, 0.16); border-color: rgba(234, 179, 8, 0.5); color: var(--amber);
+}
+.hud-theme-cards.five-cols { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.chip-btn:disabled, .btn-secondary:disabled { opacity: 0.42; cursor: not-allowed; }
+.bench-panel {
+  margin-top: 14px; padding: 12px 14px; border-radius: 8px;
+  background: var(--bg-2); border: 1px solid var(--line-bright);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.bench-summary-line { font-size: 11px; color: var(--text); margin-top: 4px; }
+.bench-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; text-align: left; font-size: 11px; }
+.bench-kv { padding: 6px 8px; border-radius: 5px; background: var(--bg-2); border: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+.bench-kv span { color: var(--muted); }
+.bench-kv strong { color: var(--text); font-weight: 800; }
+

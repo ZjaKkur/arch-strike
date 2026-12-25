@@ -19,6 +19,42 @@ export class CombatSystem {
     this.projectiles = [];
     this.fireZones = [];
     this.smokeZones = [];
+    this.particlesEnabled = true;
+    this.particleBudget = 64;
+    this.particleMult = 1.0;
+  }
+
+  setParticleBudget(enabled, budget = 64, mult = 1.0) {
+    this.particlesEnabled = Boolean(enabled);
+    this.particleBudget = Math.max(0, Math.round(Number(budget) || 0));
+    this.particleMult = Math.max(0.25, Math.min(1.0, Number(mult) || 1.0));
+  }
+
+  enforceParticleBudget(preferDropImpact = true) {
+    const effBudget = this.particlesEnabled ? Math.max(0, Math.round(this.particleBudget * this.particleMult)) : 0;
+    const cap = effBudget > 0 ? effBudget : 6;
+    while (this.tracers.length + this.impacts.length >= cap) {
+      if (preferDropImpact && this.impacts.length > 0) {
+        const idx = this.impacts.findIndex((im) => !im.expand);
+        if (idx >= 0) {
+          const [old] = this.impacts.splice(idx, 1);
+          this.scene.remove(old.mesh);
+          disposeObject3D(old.mesh);
+          continue;
+        }
+      }
+      if (this.tracers.length > 0) {
+        const old = this.tracers.shift();
+        this.scene.remove(old.mesh);
+        disposeObject3D(old.mesh);
+      } else if (this.impacts.length > 0) {
+        const old = this.impacts.shift();
+        this.scene.remove(old.mesh);
+        disposeObject3D(old.mesh);
+      } else {
+        break;
+      }
+    }
   }
 
   hasLineOfSight(a, b, checkSmoke = true) {
@@ -47,6 +83,7 @@ export class CombatSystem {
   spawnTracer(from, to, color = '#fde68a', dur = 0.08) {
     const dist = from.distanceTo(to);
     if (dist < 0.5) return;
+    this.enforceParticleBudget(true);
     const geo = new THREE.CylinderGeometry(0.018, 0.018, dist, 4);
     geo.rotateX(Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 });
@@ -58,6 +95,9 @@ export class CombatSystem {
   }
 
   spawnImpact(pos, color = '#fbbf24', size = 0.16) {
+    const effBudget = this.particlesEnabled ? Math.round(this.particleBudget * this.particleMult) : 0;
+    if (effBudget === 0) return;
+    this.enforceParticleBudget(true);
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(size, size, size),
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9 })

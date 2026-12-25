@@ -115,6 +115,32 @@ class TestArchRuntime(unittest.TestCase):
                     urlopen(f"{srv.base_url}/../etc/passwd")
                 self.assertEqual(ctx403.exception.code, 403)
 
+    def test_3d_asset_mime_types(self) -> None:
+        expected = {
+            "soldier.glb": ("model/gltf-binary", b"glTF\x02\x00\x00\x00"),
+            "weapon.gltf": ("model/gltf+json", b'{"asset":{"version":"2.0"}}'),
+            "mesh.bin": ("application/octet-stream", b"\x00\x01\x02\x03"),
+            "tex.ktx2": ("image/ktx2", b"\xabKTX 20\xbb\r\n\x1a\n"),
+            "draco.wasm": ("application/wasm", b"\x00asm\x01\x00\x00\x00"),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for fname, (_mime, payload) in expected.items():
+                (root / fname).write_bytes(payload)
+
+            with LocalAssetServer(root) as srv:
+                for fname, (mime, payload) in expected.items():
+                    with urlopen(f"{srv.base_url}/{fname}") as resp:
+                        self.assertEqual(resp.status, 200)
+                        self.assertEqual(resp.headers.get("Content-Type"), mime)
+                        self.assertEqual(resp.read(), payload)
+
+                req = Request(f"{srv.base_url}/soldier.glb", headers={"Range": "bytes=0-3"})
+                with urlopen(req) as resp:
+                    self.assertEqual(resp.status, 206)
+                    self.assertEqual(resp.headers.get("Content-Type"), "model/gltf-binary")
+                    self.assertEqual(resp.read(), b"glTF")
+
 
 if __name__ == "__main__":
     unittest.main()

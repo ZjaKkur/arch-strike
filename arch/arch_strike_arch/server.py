@@ -31,6 +31,11 @@ MIME_MAP = {
     ".webm": "video/webm",
     ".woff2": "font/woff2",
     ".ico": "image/x-icon",
+    ".glb": "model/gltf-binary",
+    ".gltf": "model/gltf+json",
+    ".bin": "application/octet-stream",
+    ".ktx2": "image/ktx2",
+    ".wasm": "application/wasm",
 }
 
 RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")

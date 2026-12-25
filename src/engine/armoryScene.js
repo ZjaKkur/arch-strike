@@ -1,9 +1,13 @@
 // Escena 3D interactiva para Armería y Taller Gunsmith (órbita por arrastre, zoom y foco por ranura)
 import * as THREE from 'three';
 import { buildWeaponModel } from '../weapons/weaponBuilder.js';
+import { buildEnvironmentTexture } from './lightingRig.js';
+import { probeHardware } from './hardwareProbe.js';
+import { getState } from '../state/gameState.js';
+import { disposeObject3D } from '../utils/dispose3d.js';
 
 const SLOT_FOCUS = {
-  overview: { dist: 1.42, target: new THREE.Vector3(0, 0, -0.05), yaw: 1.15, pitch: 0.14 },
+  overview: { dist: 1.98, target: new THREE.Vector3(0, 0.01, 0), yaw: 1.08, pitch: 0.14 },
   optic: { dist: 0.72, target: new THREE.Vector3(0, 0.09, 0.02), yaw: 1.25, pitch: 0.12 },
   muzzle: { dist: 0.72, target: new THREE.Vector3(0, 0.02, -0.58), yaw: 1.0, pitch: 0.08 },
   barrel: { dist: 0.92, target: new THREE.Vector3(0, 0.01, -0.34), yaw: 1.2, pitch: 0.1 },
@@ -13,45 +17,112 @@ const SLOT_FOCUS = {
   stock: { dist: 0.88, target: new THREE.Vector3(0, -0.02, 0.3), yaw: 1.2, pitch: 0.12 },
 };
 
+function createContactShadowTexture() {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.save();
+  ctx.scale(1, 0.5);
+  const grad = ctx.createRadialGradient(128, 128, 8, 128, 128, 118);
+  grad.addColorStop(0, 'rgba(0,0,0,0.58)');
+  grad.addColorStop(0.5, 'rgba(0,0,0,0.22)');
+  grad.addColorStop(1, 'rgba(0,0,0,0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.restore();
+  const tex = new THREE.CanvasTexture(c);
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  return tex;
+}
+
 export class ArmoryScene {
   constructor(container) {
     this.container = container;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#0c1118');
-    this.scene.fog = new THREE.Fog('#0c1118', 5, 16);
+    this.scene.fog = new THREE.Fog('#0c1118', 5.5, 16.5);
 
     const w = container.clientWidth || 800;
     const h = container.clientHeight || 500;
     this.camera = new THREE.PerspectiveCamera(36, w / h, 0.04, 40);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default' });
+    const s = getState()?.settings || {};
+    this.hw = probeHardware();
+    const useShadows = s.shadows === 'medium' || s.shadows === 'high';
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: s.antialiasMode !== 'off',
+      powerPreference: s.performanceMode ? 'low-power' : 'default',
+    });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.shadowMap.enabled = useShadows;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    // Three-point studio lighting
-    this.scene.add(new THREE.AmbientLight(0xe2e8f0, 1.35));
-    const key = new THREE.DirectionalLight(0xffffff, 2.6);
-    key.position.set(2.5, 3.8, 3.2);
-    this.scene.add(key);
-    const fill = new THREE.DirectionalLight(0x7dd3fc, 1.45);
-    fill.position.set(-3.2, 1.2, -2.0);
+    // Three-point studio lighting + calibrated hemisphere bounce
+    this.envRT = null;
+    this.currentIblQ = null;
+    this.hemi = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95);
+    this.scene.add(this.hemi);
+
+    this.keyLight = new THREE.DirectionalLight(0xfffaf0, 2.35);
+    this.keyLight.position.set(2.5, 3.8, 3.2);
+    this.keyLight.castShadow = useShadows;
+    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.camera.near = 0.5;
+    this.keyLight.shadow.camera.far = 12;
+    this.keyLight.shadow.camera.left = -1.6;
+    this.keyLight.shadow.camera.right = 1.6;
+    this.keyLight.shadow.camera.top = 1.6;
+    this.keyLight.shadow.camera.bottom = -1.6;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.015;
+    this.scene.add(this.keyLight);
+
+    const fill = new THREE.DirectionalLight(0x7dd3fc, 1.25);
+    fill.position.set(-3.2, 1.4, -2.0);
     this.scene.add(fill);
-    const rim = new THREE.DirectionalLight(0xf59e0b, 0.85);
-    rim.position.set(0.5, -1.5, -3.5);
+    const rim = new THREE.DirectionalLight(0xf59e0b, 0.9);
+    rim.position.set(0.4, 1.8, -3.5);
     this.scene.add(rim);
+    const frontFill = new THREE.DirectionalLight(0xe2e8f0, 0.88);
+    frontFill.position.set(0.6, 0.9, 3.4);
+    this.scene.add(frontFill);
 
     // Tactical turntable grid floor
-    const floor = new THREE.Mesh(
+    this.floor = new THREE.Mesh(
       new THREE.CylinderGeometry(1.6, 1.7, 0.08, 48),
-      new THREE.MeshStandardMaterial({ color: '#141b25', roughness: 0.72, metalness: 0.25 })
+      new THREE.MeshStandardMaterial({ color: '#161f2c', roughness: 0.58, metalness: 0.35 })
     );
-    floor.position.y = -0.36;
-    this.scene.add(floor);
+    this.floor.position.y = -0.36;
+    this.floor.receiveShadow = true;
+    this.scene.add(this.floor);
+
+    const contactTex = createContactShadowTexture();
+    this.contactShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.9, 0.95),
+      new THREE.MeshBasicMaterial({
+        map: contactTex || undefined,
+        color: contactTex ? '#ffffff' : '#000000',
+        transparent: true,
+        opacity: contactTex ? 0.85 : 0.32,
+        depthWrite: false,
+      })
+    );
+    this.contactShadow.rotation.x = -Math.PI / 2;
+    this.contactShadow.position.y = -0.312;
+    this.scene.add(this.contactShadow);
+
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(1.38, 1.42, 48),
-      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.35, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.38, side: THREE.DoubleSide })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = -0.315;
@@ -60,6 +131,10 @@ export class ArmoryScene {
     this.holder = new THREE.Group();
     this.scene.add(this.holder);
     this.currentModel = null;
+    this.overviewDist = SLOT_FOCUS.overview.dist;
+    this.currentFocusSlot = 'overview';
+
+    this.syncLightingFromSettings();
 
     // Orbit camera state
     this.yaw = SLOT_FOCUS.overview.yaw;
@@ -82,6 +157,33 @@ export class ArmoryScene {
     this.resize();
   }
 
+  syncLightingFromSettings() {
+    const s = getState()?.settings || {};
+    const iblQ = s.iblQuality || (s.performanceMode ? 'off' : 'low');
+    if (this.currentIblQ !== iblQ) {
+      if (this.envRT) {
+        if (this.scene.environment === this.envRT.texture) this.scene.environment = null;
+        this.envRT.dispose();
+        this.envRT = null;
+      }
+      this.currentIblQ = iblQ;
+      if (iblQ !== 'off') {
+        this.envRT = buildEnvironmentTexture(this.renderer, 'studio', null, iblQ);
+        if (this.envRT) {
+          this.scene.environment = this.envRT.texture;
+          if ('environmentIntensity' in this.scene) {
+            this.scene.environmentIntensity = iblQ === 'high' ? 0.72 : 0.52;
+          }
+        }
+      }
+      this.hemi.intensity = iblQ !== 'off' ? 0.76 : 1.38;
+      this.keyLight.intensity = iblQ !== 'off' ? 2.25 : 2.55;
+    }
+    const useShadows = s.shadows === 'medium' || s.shadows === 'high';
+    this.renderer.shadowMap.enabled = useShadows;
+    this.keyLight.castShadow = useShadows;
+  }
+
   bindEvents() {
     const el = this.renderer.domElement;
     this.onDown = (e) => {
@@ -102,7 +204,7 @@ export class ArmoryScene {
     this.onUp = () => { this.dragging = false; };
     this.onWheel = (e) => {
       e.preventDefault();
-      this.goalDist = Math.max(0.55, Math.min(2.6, this.goalDist + e.deltaY * 0.0012));
+      this.goalDist = Math.max(0.55, Math.min(3.4, this.goalDist + e.deltaY * 0.0012));
     };
     this.onResize = () => this.resize();
 
@@ -118,6 +220,12 @@ export class ArmoryScene {
     const h = this.container.clientHeight || window.innerHeight;
     if (w <= 0 || h <= 0) return;
     this.camera.aspect = w / h;
+    // Offset frustum center into the open gap between left (330px) and right (290px) Gunsmith panels
+    if (w >= 960) {
+      this.camera.setViewOffset(w, h, -24, 0, w, h);
+    } else {
+      this.camera.clearViewOffset();
+    }
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
     this.renderer.domElement.style.width = '100%';
@@ -125,20 +233,21 @@ export class ArmoryScene {
   }
 
   setWeapon(weaponDef, customConfig, performanceMode = false) {
+    this.syncLightingFromSettings();
+    const hadModel = Boolean(this.currentModel);
     if (this.currentModel) {
       this.holder.remove(this.currentModel);
-      this.currentModel.traverse((o) => {
-        if (o.geometry) o.geometry.dispose();
-        if (o.material) {
-          if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
-          else o.material.dispose();
-        }
-      });
+      disposeObject3D(this.currentModel);
+      this.currentModel = null;
     }
     if (!weaponDef) return;
+    const s = getState()?.settings || {};
+    const useShadows = s.shadows === 'medium' || s.shadows === 'high';
     this.currentModel = buildWeaponModel(weaponDef, customConfig, {
       performanceMode,
       showLaserBeam: true,
+      textureQuality: s.textureQuality || 512,
+      anisotropy: Math.min(s.anisotropy || 1, this.hw.maxAnisotropy || 1),
     });
     // Slightly scale up pistols & melee for dramatic Gunsmith view
     const scale = weaponDef.slot === 'secondary' ? 1.55 : weaponDef.slot === 'melee' ? 1.45 : 1.05;
@@ -150,19 +259,35 @@ export class ArmoryScene {
     const box = new THREE.Box3();
     this.currentModel.traverse((o) => {
       if (o.isMesh && o.visible && o !== laserBeam) {
+        o.castShadow = useShadows;
+        o.receiveShadow = useShadows;
         box.expandByObject(o);
       }
     });
     if (laserBeam) laserBeam.visible = true;
     const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
     box.getCenter(center);
+    box.getSize(size);
     this.currentModel.position.sub(center);
     this.holder.add(this.currentModel);
+
+    // Adjust overview distance dynamically so long rifles/snipers/silencers never touch left panel
+    this.overviewDist = Math.max(1.92, Math.max(size.x, size.y * 1.4, size.z) * 2.15);
+    if (this.contactShadow) {
+      const span = Math.max(0.85, Math.min(2.1, size.z * 1.15));
+      this.contactShadow.scale.set(span / 1.4, 1, 1);
+    }
+    if (this.currentFocusSlot === 'overview') {
+      this.goalDist = this.overviewDist;
+      if (!hadModel) this.dist = this.overviewDist;
+    }
   }
 
   focusSlot(slotId = 'overview', autoSpin = false) {
+    this.currentFocusSlot = slotId;
     const preset = SLOT_FOCUS[slotId] || SLOT_FOCUS.overview;
-    this.goalDist = preset.dist;
+    this.goalDist = slotId === 'overview' ? (this.overviewDist || preset.dist) : preset.dist;
     this.goalTarget.copy(preset.target);
     this.goalYaw = preset.yaw;
     this.goalPitch = preset.pitch;
@@ -172,6 +297,7 @@ export class ArmoryScene {
   start() {
     if (this.active) return;
     this.active = true;
+    this.syncLightingFromSettings();
     this.resize();
     let prev = performance.now();
     const tick = (now) => {
@@ -194,6 +320,9 @@ export class ArmoryScene {
       this.camera.lookAt(this.target);
 
       this.holder.position.y = Math.sin(this.time * 1.4) * 0.018;
+      if (this.contactShadow) {
+        this.contactShadow.rotation.z = this.yaw - Math.PI * 0.5;
+      }
       this.renderer.render(this.scene, this.camera);
       this.rafId = requestAnimationFrame(tick);
     };
@@ -216,6 +345,16 @@ export class ArmoryScene {
     window.removeEventListener('pointerup', this.onUp);
     el.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('resize', this.onResize);
+    if (this.envRT) {
+      if (this.scene.environment === this.envRT.texture) this.scene.environment = null;
+      this.envRT.dispose();
+      this.envRT = null;
+    }
+    if (this.keyLight?.shadow?.map) {
+      this.keyLight.shadow.map.dispose();
+      this.keyLight.shadow.map = null;
+    }
+    disposeObject3D(this.scene);
     this.renderer.dispose();
     if (el.parentNode) el.parentNode.removeChild(el);
   }

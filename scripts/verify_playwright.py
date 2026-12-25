@@ -106,11 +106,18 @@ def main():
             page.wait_for_timeout(700)
             page.screenshot(path=str(OUT / "03_gunsmith.png"))
 
-            # 4) Settings: inspect HUD theme selector
+            # 4) Settings: inspect HUD theme selector & 5 graphics presets
             page.click('.nav-btn[data-view="settings"]')
             page.wait_for_timeout(400)
             assert page.locator("[data-hud-theme]").count() == 4
             page.screenshot(path=str(OUT / "04_settings_hud.png"))
+            page.click('[data-stab="graphics"]')
+            page.wait_for_timeout(350)
+            presets_count = page.locator("[data-preset]").count()
+            print(f"SETTINGS graphics_presets={presets_count}")
+            assert presets_count == 5, f"Expected 5 graphics presets, got {presets_count}"
+            assert page.locator(".hw-probe-banner").count() == 1
+            page.screenshot(path=str(OUT / "04b_settings_graphics.png"))
 
             # 5) Gameplay test 1: TDM on Dust Arena with CoD HUD
             page.evaluate("""() => {
@@ -132,8 +139,15 @@ def main():
             page.mouse.click(640, 360)
             page.wait_for_timeout(300)
             h2 = page.evaluate("() => window.__ARCH_STRIKE__.getHudData()")
-            print(f"GAMEPLAY TDM CoD: mag {mag_before} -> {h2['mag']}, bots={len(h2['bots'])}, fps={h2['fps']}")
+            perf_stats = page.evaluate("() => window.__ARCH_STRIKE__.getPerfStats(true)")
+            hw_info = page.evaluate("() => window.__ARCH_STRIKE__.getHardwareInfo()")
+            print(f"GAMEPLAY TDM CoD: mag {mag_before} -> {h2['mag']}, bots={len(h2['bots'])}, fps={h2['fps']}, calls={perf_stats['calls']}, tris={perf_stats['triangles']}, estVramMB={perf_stats['estVramMB']}")
             assert h2["mag"] < mag_before, f"Expected ammo drop: {mag_before} -> {h2['mag']}"
+            assert perf_stats is not None and perf_stats["calls"] > 0, f"Expected calls > 0: {perf_stats}"
+            assert perf_stats["triangles"] > 0, f"Expected triangles > 0: {perf_stats}"
+            assert perf_stats["estVramIsEstimate"] is True
+            assert perf_stats["geometries"] > 0
+            assert hw_info["available"] is True
             page.screenshot(path=str(OUT / "05_game_tdm_cod.png"))
 
             # Test switch to secondary & back

@@ -29,26 +29,34 @@ function mixHex(a, b, t) {
   return `rgb(${r},${g},${bl})`;
 }
 
-export function getCamoTexture(camoId, tintHex = '#383d44') {
+export function getCamoTexture(camoId, tintHex = '#383d44', texSize = 256, anisotropy = 1) {
   if (!camoId || camoId === 'solid') return null;
-  const key = `${camoId}|${tintHex}`;
-  if (textureCache.has(key)) return textureCache.get(key);
+  const size = [256, 512, 1024].includes(Number(texSize)) ? Number(texSize) : 256;
+  const key = `${camoId}|${tintHex}|${size}`;
+  if (textureCache.has(key)) {
+    const cached = textureCache.get(key);
+    if (cached.anisotropy !== anisotropy) {
+      cached.anisotropy = Math.max(1, anisotropy || 1);
+      cached.needsUpdate = true;
+    }
+    return cached;
+  }
 
   const camo = CAMO_CATALOG.find((c) => c.id === camoId);
   if (!camo) return null;
 
-  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
+  const sc = size / 256;
   const rand = seededRand(camoId.split('').reduce((a, c) => a + c.charCodeAt(0) * 17, 101));
 
   if (camo.type === 'digi') {
     const cols = camo.colors;
     ctx.fillStyle = cols[0];
     ctx.fillRect(0, 0, size, size);
-    const cell = 16;
+    const cell = 16 * sc;
     for (let y = 0; y < size; y += cell) {
       for (let x = 0; x < size; x += cell) {
         const pick = cols[Math.floor(rand() * cols.length)];
@@ -64,18 +72,18 @@ export function getCamoTexture(camoId, tintHex = '#383d44') {
       ctx.beginPath();
       const y0 = rand() * size;
       ctx.moveTo(0, y0);
-      for (let x = 0; x <= size; x += 24) {
-        ctx.lineTo(x, y0 + Math.sin(x * 0.05 + i) * 14 + (rand() - 0.5) * 10);
+      for (let x = 0; x <= size; x += 24 * sc) {
+        ctx.lineTo(x, y0 + Math.sin(x / sc * 0.05 + i) * 14 * sc + (rand() - 0.5) * 10 * sc);
       }
       ctx.strokeStyle = i % 3 === 0 ? hi : mid;
-      ctx.lineWidth = 4 + rand() * 8;
+      ctx.lineWidth = (4 + rand() * 8) * sc;
       ctx.stroke();
     }
   } else if (camo.type === 'hex') {
     const [bg, line, fill] = camo.colors;
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, size, size);
-    const r = 18;
+    const r = 18 * sc;
     const dx = r * 1.5;
     const dy = r * Math.sqrt(3);
     for (let row = -1; row < size / dy + 2; row++) {
@@ -85,15 +93,15 @@ export function getCamoTexture(camoId, tintHex = '#383d44') {
         ctx.beginPath();
         for (let k = 0; k < 6; k++) {
           const ang = (Math.PI / 3) * k;
-          const px = cx + Math.cos(ang) * (r - 1.5);
-          const py = cy + Math.sin(ang) * (r - 1.5);
+          const px = cx + Math.cos(ang) * (r - 1.5 * sc);
+          const py = cy + Math.sin(ang) * (r - 1.5 * sc);
           if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
         }
         ctx.closePath();
         ctx.fillStyle = rand() < 0.35 ? mixHex(fill, tintHex, 0.3) : bg;
         ctx.fill();
         ctx.strokeStyle = line;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.6 * sc;
         ctx.stroke();
       }
     }
@@ -101,14 +109,14 @@ export function getCamoTexture(camoId, tintHex = '#383d44') {
     const [c0, c1, c2] = camo.colors;
     ctx.fillStyle = c0;
     ctx.fillRect(0, 0, size, size);
-    const step = 12;
+    const step = 12 * sc;
     for (let y = 0; y < size; y += step) {
       for (let x = 0; x < size; x += step) {
-        const even = ((x + y) / step) % 2 === 0;
+        const even = (Math.round((x + y) / step)) % 2 === 0;
         ctx.fillStyle = even ? c1 : c2;
-        ctx.fillRect(x, y, step - 1, step / 2);
+        ctx.fillRect(x, y, step - sc, step / 2);
         ctx.fillStyle = even ? c0 : c1;
-        ctx.fillRect(x, y + step / 2, step - 1, step / 2 - 1);
+        ctx.fillRect(x, y + step / 2, step - sc, step / 2 - sc);
       }
     }
   } else if (camo.type === 'metal') {
@@ -121,7 +129,7 @@ export function getCamoTexture(camoId, tintHex = '#383d44') {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
     ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-    for (let y = 0; y < size; y += 3) {
+    for (let y = 0; y < size; y += 3 * sc) {
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(size, y);
@@ -130,7 +138,7 @@ export function getCamoTexture(camoId, tintHex = '#383d44') {
   } else if (camo.type === 'diamond') {
     ctx.fillStyle = '#d4e9f7';
     ctx.fillRect(0, 0, size, size);
-    const s = 18;
+    const s = 18 * sc;
     for (let y = 0; y < size; y += s) {
       for (let x = 0; x < size; x += s) {
         const shade = rand();
@@ -143,7 +151,7 @@ export function getCamoTexture(camoId, tintHex = '#383d44') {
         ctx.closePath();
         ctx.fill();
         ctx.strokeStyle = 'rgba(56,189,248,0.45)';
-        ctx.lineWidth = 1;
+        ctx.lineWidth = sc;
         ctx.stroke();
       }
     }
@@ -156,8 +164,8 @@ export function getCamoTexture(camoId, tintHex = '#383d44') {
     for (let i = 0; i < 42; i++) {
       const gx = rand() * size;
       const gy = rand() * size;
-      const gr = 12 + rand() * 34;
-      const rg = ctx.createRadialGradient(gx, gy, 2, gx, gy, gr);
+      const gr = (12 + rand() * 34) * sc;
+      const rg = ctx.createRadialGradient(gx, gy, 2 * sc, gx, gy, gr);
       rg.addColorStop(0, cols[Math.floor(rand() * cols.length)]);
       rg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.globalAlpha = 0.55;
@@ -169,7 +177,7 @@ export function getCamoTexture(camoId, tintHex = '#383d44') {
     ctx.globalAlpha = 1;
     if (camo.type === 'ice') {
       ctx.strokeStyle = 'rgba(255,255,255,0.48)';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2 * sc;
       for (let i = 0; i < 16; i++) {
         ctx.beginPath();
         ctx.moveTo(rand() * size, rand() * size);
@@ -183,14 +191,24 @@ export function getCamoTexture(camoId, tintHex = '#383d44') {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.max(1, anisotropy || 1);
   tex.needsUpdate = true;
   textureCache.set(key, tex);
   return tex;
 }
 
-export function createWeaponMaterial({ color, camo = 'solid', finish = 'matte', performanceMode = false, emissive = null, emissiveIntensity = 0.0 }) {
+export function createWeaponMaterial({
+  color,
+  camo = 'solid',
+  finish = 'matte',
+  performanceMode = false,
+  emissive = null,
+  emissiveIntensity = 0.0,
+  textureQuality = 256,
+  anisotropy = 1,
+}) {
   const finishDef = FINISH_CATALOG.find((f) => f.id === finish) || FINISH_CATALOG[0];
-  const map = camo && camo !== 'solid' ? getCamoTexture(camo, color) : null;
+  const map = camo && camo !== 'solid' ? getCamoTexture(camo, color, textureQuality, anisotropy) : null;
   const col = map ? '#ffffff' : (color || '#383d44');
 
   const isNeon = finish === 'neon' || camo === 'dark_matter' || camo === 'neon_gradient';

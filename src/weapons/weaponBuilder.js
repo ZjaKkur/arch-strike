@@ -198,11 +198,13 @@ export function buildWeaponModel(weaponDef, customConfig = null, options = {}) {
   const camo = cfg.camo || 'solid';
   const finish = cfg.finish || 'matte';
 
+  const texQ = options.textureQuality || 256;
+  const aniso = Math.max(1, options.anisotropy || 1);
   const mats = {
-    receiver: createWeaponMaterial({ color: zones.receiver || '#32363d', camo, finish, performanceMode: perf }),
-    barrel: createWeaponMaterial({ color: zones.barrel || '#22252a', camo: camo === 'solid' ? 'solid' : camo, finish, performanceMode: perf }),
-    stock: createWeaponMaterial({ color: zones.stock || '#2a2e34', camo, finish, performanceMode: perf }),
-    mag: createWeaponMaterial({ color: zones.mag || '#24282e', camo: camo === 'solid' ? 'solid' : camo, finish, performanceMode: perf }),
+    receiver: createWeaponMaterial({ color: zones.receiver || '#32363d', camo, finish, performanceMode: perf, textureQuality: texQ, anisotropy: aniso }),
+    barrel: createWeaponMaterial({ color: zones.barrel || '#22252a', camo: camo === 'solid' ? 'solid' : camo, finish, performanceMode: perf, textureQuality: texQ, anisotropy: aniso }),
+    stock: createWeaponMaterial({ color: zones.stock || '#2a2e34', camo, finish, performanceMode: perf, textureQuality: texQ, anisotropy: aniso }),
+    mag: createWeaponMaterial({ color: zones.mag || '#24282e', camo: camo === 'solid' ? 'solid' : camo, finish, performanceMode: perf, textureQuality: texQ, anisotropy: aniso }),
     darkMetal: perf
       ? new THREE.MeshLambertMaterial({ color: '#1b1f24' })
       : new THREE.MeshStandardMaterial({ color: '#1b1f24', roughness: 0.42, metalness: 0.72 }),

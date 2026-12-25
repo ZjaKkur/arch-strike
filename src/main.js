@@ -5,18 +5,88 @@ import {
 import { MAP_BY_ID } from './maps/mapCatalog.js';
 import { ArmoryScene } from './engine/armoryScene.js';
 import { FpsEngine } from './engine/fpsEngine.js';
+import { probeHardware } from './engine/hardwareProbe.js';
 import { renderLobby } from './ui/lobbyUI.js';
 import { renderArmory } from './ui/armoryUI.js';
 import { renderGunsmith } from './ui/gunsmithUI.js';
 import { renderHud, renderScoreboard, renderWeaponWheel } from './ui/hudUI.js';
 import { renderSettings } from './ui/settingsUI.js';
 import { audio } from './audio/audioEngine.js';
+import { escapeHtml } from './utils/dispose3d.js';
 
 let currentView = 'lobby';
 let activeGunsmithWeaponId = 'm4a1';
 let armoryScene = null;
 let fpsEngine = null;
 let lastHudData = null;
+let lastBenchmarkReport = null;
+
+function exportBenchmarkReport(report) {
+  if (!report) return;
+  const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const preset = report.settings?.graphicsPreset || 'custom';
+  const mapId = report.scenario?.mapId || 'map';
+  a.href = url;
+  a.download = `arch-strike-bench-${preset}-${mapId}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function showBenchmarkModal(report) {
+  if (!report) return;
+  const endEl = document.getElementById('end-overlay');
+  if (!endEl) return;
+  const m = report.metrics;
+  const mem = report.memory;
+  const hw = report.hardware;
+  if (fpsEngine) {
+    fpsEngine.paused = true;
+    fpsEngine.firing = false;
+    if (document.pointerLockElement) {
+      try { document.exitPointerLock(); } catch (_e) { /* ignore */ }
+    }
+  }
+  endEl.innerHTML = `
+    <div class="modal-box" style="width:min(560px, 94vw);">
+      <div class="modal-title" style="color:var(--accent);font-size:21px;">REPORTE DE BENCHMARK (${escapeHtml((report.settings?.graphicsPreset || 'custom').toUpperCase())})</div>
+      <div style="font-size:11px;color:var(--muted);">${escapeHtml(report.scenario?.mapId || '')} • ${escapeHtml((report.scenario?.modeId || '').toUpperCase())} • ${report.scenario?.botsCount ?? 0} bots • ${escapeHtml(report.scenario?.viewport || '')}</div>
+      <div class="modal-stats">
+        <div class="ms-card"><div class="ms-val">${m.fpsAvg}</div><div class="ms-lbl">FPS PROM.</div></div>
+        <div class="ms-card"><div class="ms-val" style="color:var(--amber);">${m.fpsP95Low}</div><div class="ms-lbl">P95 LOW FPS</div></div>
+        <div class="ms-card"><div class="ms-val" style="color:#f87171;">${m.fps1Low}</div><div class="ms-lbl">1% LOW FPS</div></div>
+      </div>
+      <div class="bench-grid">
+        <div class="bench-kv"><span>Frame Time avg / p95</span><strong>${m.frameTimeAvgMs} / ${m.frameTimeP95Ms} ms</strong></div>
+        <div class="bench-kv"><span>Draw Calls reales/frame</span><strong>${m.drawCallsAvg}</strong></div>
+        <div class="bench-kv"><span>Triángulos reales/frame</span><strong>${m.trianglesAvg}</strong></div>
+        <div class="bench-kv"><span>Geometrías / Texturas</span><strong>${mem.geometries} / ${mem.textures}</strong></div>
+        <div class="bench-kv"><span>JS Heap</span><strong>${mem.jsHeapMB !== null ? `${mem.jsHeapMB} MB` : 'N/D'}</strong></div>
+        <div class="bench-kv"><span>VRAM est.*</span><strong>${mem.estVramMB} MB</strong></div>
+        <div class="bench-kv"><span>Desglose VRAM (G/T/RT)</span><strong>${mem.estVramBreakdownMB?.geometriesMB ?? 0}/${mem.estVramBreakdownMB?.texturesMB ?? 0}/${mem.estVramBreakdownMB?.renderTargetsMB ?? 0}</strong></div>
+        <div class="bench-kv"><span>Sombras / Composer</span><strong>${report.scenario?.shadowMapSize || 0}px / ${report.scenario?.composerActive ? 'Sí' : 'No'}</strong></div>
+      </div>
+      <div style="font-size:10px;color:var(--muted);">${escapeHtml(hw?.summaryLabel || '')} • *Estimación explícita (buffers + mipmaps + framebuffers)</div>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+        <button class="btn-primary-sm" id="bm-export">Exportar JSON</button>
+        <button class="btn-secondary" id="bm-copy">Copiar JSON</button>
+        <button class="btn-secondary" id="bm-close">Cerrar y Volver</button>
+      </div>
+    </div>
+  `;
+  endEl.classList.remove('hidden');
+  endEl.querySelector('#bm-export').onclick = () => exportBenchmarkReport(report);
+  endEl.querySelector('#bm-copy').onclick = (e) => {
+    navigator.clipboard?.writeText(JSON.stringify(report, null, 2)).then(() => {
+      e.target.textContent = '¡Copiado!';
+    }).catch(() => {});
+  };
+  endEl.querySelector('#bm-close').onclick = () => {
+    endEl.classList.add('hidden');
+    showView('settings');
+  };
+}
 
 function refreshHeader() {
   const st = getState();
@@ -80,6 +150,11 @@ function startMatch() {
       lastHudData = data;
       renderHud(hudRoot, data);
       if (!sbEl.classList.contains('hidden')) renderScoreboard(sbEl, data);
+    },
+    onBenchmarkComplete: (report) => {
+      if (!report) return;
+      lastBenchmarkReport = report;
+      showBenchmarkModal(report);
     },
     onPauseChange: (paused) => {
       if (paused) {
@@ -168,6 +243,25 @@ function startMatch() {
   });
 }
 
+function triggerBenchmarkFlow(opts = {}) {
+  const st = getState();
+  if (opts.preset && GRAPHICS_PRESETS[opts.preset]) {
+    applyGraphicsPreset(opts.preset);
+  }
+  if (opts.modeId && GAME_MODES.some((m) => m.id === opts.modeId)) st.selectedMode = opts.modeId;
+  if (opts.mapId && MAP_BY_ID[opts.mapId]) st.selectedMap = opts.mapId;
+  if (!fpsEngine || !fpsEngine.running || opts.restart) {
+    startMatch();
+  } else if (fpsEngine.paused) {
+    fpsEngine.togglePause(false);
+  }
+  return fpsEngine.runBenchmark({
+    warmupSec: opts.warmupSec ?? 1.5,
+    sampleSec: opts.sampleSec ?? 3.5,
+    label: opts.label || 'manual',
+  });
+}
+
 function buildActions() {
   return {
     goTo: (v) => showView(v),
@@ -185,13 +279,21 @@ function buildActions() {
     },
     deploy: () => startMatch(),
     refreshHeader,
+    onGraphicsChanged: () => {
+      document.body.classList.toggle('perf-no-blur', !getState().settings.blurUI);
+      if (fpsEngine) fpsEngine.applyLiveSettings();
+      if (armoryScene) armoryScene.syncLightingFromSettings();
+    },
+    onBenchmarkRequest: () => triggerBenchmarkFlow({ restart: true, mapId: 'dust_arena', modeId: 'tdm' }),
+    onExportBenchmark: () => exportBenchmarkReport(lastBenchmarkReport),
+    getLastBenchmark: () => lastBenchmarkReport,
   };
 }
 
 function applyArchQueryParams() {
   const params = new URLSearchParams(window.location.search);
-  const st = getState();
   if (params.get('reset') === '1') resetState();
+  const st = getState();
   const perfParam = params.get('perf');
   if (perfParam && GRAPHICS_PRESETS[perfParam]) applyGraphicsPreset(perfParam);
   const modeParam = params.get('mode');
@@ -209,12 +311,13 @@ function applyArchQueryParams() {
     audio.setVolumes({ muted: true });
   }
   saveState();
-  return params.get('quickplay') === '1';
+  const autoBench = params.get('bench') === '1';
+  return { quickPlay: params.get('quickplay') === '1' || autoBench, autoBench };
 }
 
 function boot() {
   loadState();
-  const quickPlay = applyArchQueryParams();
+  const { quickPlay, autoBench } = applyArchQueryParams();
   document.body.classList.toggle('perf-no-blur', !getState().settings.blurUI);
 
   document.querySelectorAll('.nav-btn').forEach((btn) => {
@@ -224,15 +327,24 @@ function boot() {
     };
   });
 
-  if (quickPlay) startMatch();
-  else showView('lobby');
+  if (autoBench) {
+    triggerBenchmarkFlow({ restart: true, label: 'query-bench' });
+  } else if (quickPlay) {
+    startMatch();
+  } else {
+    showView('lobby');
+  }
 }
 
-// Expose tiny debug hook for automated E2E inspection (read-only state info)
+// Expose read-only telemetry & E2E hooks
 window.__ARCH_STRIKE__ = {
   getView: () => currentView,
   getHudData: () => lastHudData,
   getState,
+  getHardwareInfo: () => probeHardware(),
+  getPerfStats: () => (fpsEngine ? fpsEngine.getPerfStats() : null),
+  getLastBenchmark: () => lastBenchmarkReport,
+  runBenchmark: (opts) => triggerBenchmarkFlow(opts),
   showView,
   startMatch,
 };

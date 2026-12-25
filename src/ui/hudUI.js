@@ -231,6 +231,7 @@ function ensureHudSkeleton(hudRoot, theme, showMinimap) {
     <div class="damage-vignette hidden" data-ref="vignette"></div>
     <div class="hud-matchbar" data-ref="matchbar"></div>
     <div class="hud-fps hidden" data-ref="fps"></div>
+    <div class="hud-bench-badge hidden" data-ref="benchBadge"></div>
     <div class="hud-killfeed" data-ref="killfeed"></div>
     <div class="hud-banner hidden" data-ref="banner"></div>
     <div class="hud-interact hidden" data-ref="interact"></div>
@@ -354,12 +355,26 @@ export function renderHud(hudRoot, data) {
     refs.matchbar.innerHTML = matchCenter;
   }
 
-  // FPS badge
+  // FPS badge (real uncapped FPS + optional dynamic scale %)
   if (s.showFps) {
     refs.fps.classList.remove('hidden');
-    refs.fps.textContent = `${data.fps} FPS`;
+    const fpsVal = Number(data.fps) || 0;
+    const scaleSuffix = (s.dynamicScaling && data.activeRenderScalePct && data.activeRenderScalePct < Math.round((s.renderScale || 1) * 100))
+      ? ` • ${data.activeRenderScalePct}%`
+      : '';
+    refs.fps.textContent = `${fpsVal >= 10 ? Math.round(fpsVal) : fpsVal.toFixed(1)} FPS${scaleSuffix}`;
+    refs.fps.style.color = fpsVal >= 45 ? '#4ade80' : fpsVal >= 22 ? '#facc15' : '#f87171';
   } else {
     refs.fps.classList.add('hidden');
+  }
+
+  // Benchmark progress badge
+  if (data.benchStatus?.active && refs.benchBadge) {
+    refs.benchBadge.classList.remove('hidden');
+    const phaseLabel = data.benchStatus.phase === 'warmup' ? 'CALENTAMIENTO' : 'MUESTREO';
+    refs.benchBadge.textContent = `BENCHMARK ${phaseLabel} ${Math.min(100, Math.round(data.benchStatus.progress * 100))}%`;
+  } else if (refs.benchBadge) {
+    refs.benchBadge.classList.add('hidden');
   }
 
   // Killfeed

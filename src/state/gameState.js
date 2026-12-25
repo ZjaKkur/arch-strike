@@ -1,6 +1,7 @@
 // Estado persistente de Arch Strike Version 1 (localStorage XDG en Arch Linux)
 import { WEAPON_BY_ID, MELEE_BY_ID, WEAPON_CATALOG, MELEE_CATALOG } from '../weapons/weaponCatalog.js';
 import { createDefaultCustomConfig } from '../weapons/attachmentCatalog.js';
+import { probeHardware } from '../engine/hardwareProbe.js';
 
 const STORAGE_KEY = 'arch_strike_save_v1';
 
@@ -9,9 +10,20 @@ export const GRAPHICS_PRESETS = {
     label: 'Ultra Bajo (T420 Máx. FPS)',
     renderScale: 0.5,
     maxFps: 30,
+    antialiasMode: 'off',
     antialias: false,
-    shadows: false,
+    textureQuality: 256,
+    anisotropy: 1,
+    shadows: 'blob',
+    shadowDistance: 0,
+    iblQuality: 'off',
+    propDensity: 'low',
+    lodBias: 1.5,
     particles: false,
+    particleBudget: 0,
+    postProcessing: 'off',
+    dynamicScaling: false,
+    dynamicTargetFps: 30,
     blurUI: false,
     performanceMode: true,
     viewDistance: 120,
@@ -21,9 +33,20 @@ export const GRAPHICS_PRESETS = {
     label: 'Rendimiento (Intel HD 3000)',
     renderScale: 0.68,
     maxFps: 45,
+    antialiasMode: 'off',
     antialias: false,
-    shadows: false,
+    textureQuality: 256,
+    anisotropy: 2,
+    shadows: 'blob',
+    shadowDistance: 0,
+    iblQuality: 'off',
+    propDensity: 'medium',
+    lodBias: 1.2,
     particles: true,
+    particleBudget: 32,
+    postProcessing: 'off',
+    dynamicScaling: true,
+    dynamicTargetFps: 45,
     blurUI: false,
     performanceMode: true,
     viewDistance: 165,
@@ -33,32 +56,129 @@ export const GRAPHICS_PRESETS = {
     label: 'Equilibrado',
     renderScale: 0.85,
     maxFps: 60,
+    antialiasMode: 'msaa',
     antialias: true,
-    shadows: false,
+    textureQuality: 512,
+    anisotropy: 4,
+    shadows: 'low',
+    shadowDistance: 58,
+    iblQuality: 'low',
+    propDensity: 'medium',
+    lodBias: 1.0,
     particles: true,
+    particleBudget: 64,
+    postProcessing: 'off',
+    dynamicScaling: false,
+    dynamicTargetFps: 60,
     blurUI: true,
     performanceMode: false,
     viewDistance: 220,
     showFps: true,
   },
   high: {
-    label: 'Calidad Alta',
+    label: 'Calidad Alta (P50 Ref.)',
     renderScale: 1.0,
     maxFps: 0,
+    antialiasMode: 'msaa',
     antialias: true,
-    shadows: true,
+    textureQuality: 1024,
+    anisotropy: 8,
+    shadows: 'medium',
+    shadowDistance: 92,
+    iblQuality: 'high',
+    propDensity: 'high',
+    lodBias: 0.85,
     particles: true,
+    particleBudget: 110,
+    postProcessing: 'off',
+    dynamicScaling: false,
+    dynamicTargetFps: 60,
     blurUI: true,
     performanceMode: false,
     viewDistance: 280,
-    showFps: false,
+    showFps: true,
+  },
+  ultra: {
+    label: 'Ultra (GPU Dedicada)',
+    renderScale: 1.0,
+    maxFps: 0,
+    antialiasMode: 'fxaa',
+    antialias: false,
+    textureQuality: 1024,
+    anisotropy: 16,
+    shadows: 'high',
+    shadowDistance: 135,
+    iblQuality: 'high',
+    propDensity: 'high',
+    lodBias: 0.7,
+    particles: true,
+    particleBudget: 160,
+    postProcessing: 'ultra',
+    dynamicScaling: false,
+    dynamicTargetFps: 60,
+    blurUI: true,
+    performanceMode: false,
+    viewDistance: 320,
+    showFps: true,
   },
 };
+
+const VALID_SHADOWS = ['off', 'blob', 'low', 'medium', 'high'];
+const VALID_AA = ['off', 'msaa', 'fxaa'];
+const VALID_IBL = ['off', 'low', 'high'];
+const VALID_TEX_Q = [256, 512, 1024];
+const VALID_ANISO = [1, 2, 4, 8, 16];
+const VALID_POST = ['off', 'light', 'ultra'];
+const VALID_PROP_DENSITY = ['low', 'medium', 'high'];
+
+export function sanitizeGraphicsSettings(s) {
+  if (!s) return s;
+  // Migrate v1.0 boolean shadows
+  if (typeof s.shadows === 'boolean') {
+    s.shadows = s.shadows ? 'medium' : (s.performanceMode ? 'blob' : 'off');
+  } else if (!VALID_SHADOWS.includes(s.shadows)) {
+    s.shadows = 'low';
+  }
+  if (!VALID_AA.includes(s.antialiasMode)) {
+    s.antialiasMode = s.antialias ? 'msaa' : 'off';
+  }
+  if (!VALID_TEX_Q.includes(Number(s.textureQuality))) s.textureQuality = 512;
+  else s.textureQuality = Number(s.textureQuality);
+  if (!VALID_ANISO.includes(Number(s.anisotropy))) s.anisotropy = 4;
+  else s.anisotropy = Number(s.anisotropy);
+  if (!VALID_IBL.includes(s.iblQuality)) s.iblQuality = s.performanceMode ? 'off' : 'low';
+  if (!VALID_PROP_DENSITY.includes(s.propDensity)) s.propDensity = 'medium';
+  if (!VALID_POST.includes(s.postProcessing)) s.postProcessing = 'off';
+
+  s.renderScale = Math.max(0.5, Math.min(1.0, Number(s.renderScale) || 0.85));
+  s.viewDistance = Math.max(90, Math.min(340, Number(s.viewDistance) || 220));
+  s.shadowDistance = Math.max(0, Math.min(180, Number(s.shadowDistance) ?? 58));
+  s.lodBias = Math.max(0.5, Math.min(2.0, Number(s.lodBias) || 1.0));
+  s.particleBudget = Math.max(0, Math.min(200, Math.round(Number(s.particleBudget) ?? 64)));
+  s.maxFps = [0, 30, 45, 60, 120, 144].includes(Number(s.maxFps)) ? Number(s.maxFps) : 60;
+  s.dynamicTargetFps = [30, 45, 60].includes(Number(s.dynamicTargetFps)) ? Number(s.dynamicTargetFps) : 60;
+  s.dynamicScaling = Boolean(s.dynamicScaling);
+
+  // Strict anti-contradiction rules:
+  // 1) Never allow EffectComposer post-processing in ultra_low, performance or balanced presets
+  if (s.graphicsPreset === 'ultra_low' || s.graphicsPreset === 'performance' || s.graphicsPreset === 'balanced') {
+    s.postProcessing = 'off';
+    if (s.graphicsPreset === 'ultra_low' || s.graphicsPreset === 'performance') {
+      s.antialiasMode = 'off';
+    }
+  }
+  // 2) If post-processing is active, switch MSAA -> FXAA to avoid backbuffer MSAA conflict
+  if (s.postProcessing !== 'off' && s.antialiasMode === 'msaa') {
+    s.antialiasMode = 'fxaa';
+  }
+  s.antialias = s.antialiasMode === 'msaa' && s.postProcessing === 'off';
+  return s;
+}
 
 export const HUD_THEMES = [
   { id: 'cod', name: 'Call of Duty', desc: 'Minimapa superior, brújula táctica, feed y rachas inferiores.' },
   { id: 'gta4', name: 'GTA IV', desc: 'Radar circular con anillos verde (Salud) y azul (Armadura) + info superior derecha.' },
-  { id: 'gta5', name: 'GTA V', desc: 'Radar rectangular con 3 barras inferiores y rueda rápida de armas (Alt/Q).' },
+  { id: 'gta5', name: 'GTA V', desc: 'Radar rectangular con 3 barras inferiores y rueda rápida de armas (Alt/B).' },
   { id: 'krunker', name: 'Krunker Pro', desc: 'Minimalista competitivo con velocímetro u/s y mira limpia.' },
 ];
 
@@ -84,7 +204,7 @@ function defaultLoadouts() {
 
 function defaultState() {
   return {
-    version: 1,
+    version: 2,
     profile: {
       name: 'Operador',
       credits: 50000,
@@ -128,9 +248,20 @@ function defaultState() {
       graphicsPreset: 'balanced',
       renderScale: 0.85,
       maxFps: 60,
+      antialiasMode: 'msaa',
       antialias: true,
-      shadows: false,
+      textureQuality: 512,
+      anisotropy: 4,
+      shadows: 'low',
+      shadowDistance: 58,
+      iblQuality: 'low',
+      propDensity: 'medium',
+      lodBias: 1.0,
       particles: true,
+      particleBudget: 64,
+      postProcessing: 'off',
+      dynamicScaling: false,
+      dynamicTargetFps: 60,
       blurUI: true,
       performanceMode: false,
       viewDistance: 220,
@@ -172,6 +303,38 @@ export function loadState() {
         weaponConfigs: parsed.weaponConfigs || {},
         blueprints: parsed.blueprints || {},
       };
+      sanitizeGraphicsSettings(state.settings);
+    } else {
+      // First run with no saved settings: non-intrusively suggest preset from hardware probe
+      state = defaultState();
+      const hw = probeHardware();
+      if (hw?.available && GRAPHICS_PRESETS[hw.recommendedPreset]) {
+        const p = GRAPHICS_PRESETS[hw.recommendedPreset];
+        Object.assign(state.settings, {
+          graphicsPreset: hw.recommendedPreset,
+          renderScale: p.renderScale,
+          maxFps: p.maxFps,
+          antialiasMode: p.antialiasMode,
+          antialias: p.antialias,
+          textureQuality: p.textureQuality,
+          anisotropy: p.anisotropy,
+          shadows: p.shadows,
+          shadowDistance: p.shadowDistance,
+          iblQuality: p.iblQuality,
+          propDensity: p.propDensity,
+          lodBias: p.lodBias,
+          particles: p.particles,
+          particleBudget: p.particleBudget,
+          postProcessing: p.postProcessing,
+          dynamicScaling: p.dynamicScaling,
+          dynamicTargetFps: p.dynamicTargetFps,
+          blurUI: p.blurUI,
+          performanceMode: p.performanceMode,
+          viewDistance: p.viewDistance,
+          showFps: p.showFps,
+        });
+        sanitizeGraphicsSettings(state.settings);
+      }
     }
   } catch (_e) {
     state = defaultState();
@@ -275,18 +438,54 @@ export function addReward({ credits = 0, xp = 0, kills = 0, deaths = 0, win = fa
 export function applyGraphicsPreset(presetId) {
   const p = GRAPHICS_PRESETS[presetId];
   if (!p) return;
-  state.settings.graphicsPreset = presetId;
-  state.settings.renderScale = p.renderScale;
-  state.settings.maxFps = p.maxFps;
-  state.settings.antialias = p.antialias;
-  state.settings.shadows = p.shadows;
-  state.settings.particles = p.particles;
-  state.settings.blurUI = p.blurUI;
-  state.settings.performanceMode = p.performanceMode;
-  state.settings.viewDistance = p.viewDistance;
-  state.settings.showFps = p.showFps;
-  document.body.classList.toggle('perf-no-blur', !p.blurUI);
+  Object.assign(state.settings, {
+    graphicsPreset: presetId,
+    renderScale: p.renderScale,
+    maxFps: p.maxFps,
+    antialiasMode: p.antialiasMode,
+    antialias: p.antialias,
+    textureQuality: p.textureQuality,
+    anisotropy: p.anisotropy,
+    shadows: p.shadows,
+    shadowDistance: p.shadowDistance,
+    iblQuality: p.iblQuality,
+    propDensity: p.propDensity,
+    lodBias: p.lodBias,
+    particles: p.particles,
+    particleBudget: p.particleBudget,
+    postProcessing: p.postProcessing,
+    dynamicScaling: p.dynamicScaling,
+    dynamicTargetFps: p.dynamicTargetFps,
+    blurUI: p.blurUI,
+    performanceMode: p.performanceMode,
+    viewDistance: p.viewDistance,
+    showFps: p.showFps,
+  });
+  sanitizeGraphicsSettings(state.settings);
+  if (typeof document !== 'undefined') {
+    document.body.classList.toggle('perf-no-blur', !state.settings.blurUI);
+  }
   saveState();
+}
+
+export function updateCustomGraphicsSetting(key, value) {
+  state.settings[key] = value;
+  state.settings.graphicsPreset = 'custom';
+  if (key === 'iblQuality' || key === 'postProcessing' || key === 'shadows') {
+    if (
+      (state.settings.iblQuality && state.settings.iblQuality !== 'off')
+      || state.settings.postProcessing !== 'off'
+      || ['low', 'medium', 'high'].includes(state.settings.shadows)
+    ) {
+      state.settings.performanceMode = false;
+    }
+  }
+  sanitizeGraphicsSettings(state.settings);
+  if (key === 'blurUI' && typeof document !== 'undefined') {
+    document.body.classList.toggle('perf-no-blur', !state.settings.blurUI);
+  }
+  saveState();
+  return state.settings;
 }
 
 export function exportStateJson() {

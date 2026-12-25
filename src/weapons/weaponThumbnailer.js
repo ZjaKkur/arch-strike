@@ -2,56 +2,101 @@
 // Evita superar el límite de contextos WebGL del navegador y cachea por firma de personalización.
 import * as THREE from 'three';
 import { buildWeaponModel } from './weaponBuilder.js';
+import { getState } from '../state/gameState.js';
+import { probeHardware } from '../engine/hardwareProbe.js';
+import { disposeObject3D } from '../utils/dispose3d.js';
 
 let sharedRenderer = null;
 let sharedScene = null;
 let sharedCamera = null;
+let currentW = 260;
+let currentH = 146;
 let webglFailed = false;
 const thumbCache = new Map();
 
-function ensureOffscreen() {
-  if (webglFailed) return false;
-  if (sharedRenderer) return true;
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = 260;
-    canvas.height = 146;
-    sharedRenderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      alpha: true,
-      preserveDrawingBuffer: true,
-      powerPreference: 'low-power',
-    });
-    sharedRenderer.setSize(260, 146, false);
-    sharedRenderer.setPixelRatio(1);
-    sharedRenderer.outputColorSpace = THREE.SRGBColorSpace;
-    sharedRenderer.setClearColor(0x000000, 0);
-
-    sharedScene = new THREE.Scene();
-    const amb = new THREE.AmbientLight(0xf1f5f9, 2.1);
-    sharedScene.add(amb);
-    const key = new THREE.DirectionalLight(0xffffff, 3.0);
-    key.position.set(3, 4, 4);
-    sharedScene.add(key);
-    const rim = new THREE.DirectionalLight(0x7dd3fc, 1.8);
-    rim.position.set(-4, 2, -3);
-    sharedScene.add(rim);
-    const front = new THREE.DirectionalLight(0xe2e8f0, 1.4);
-    front.position.set(0, -1, 5);
-    sharedScene.add(front);
-
-    sharedCamera = new THREE.PerspectiveCamera(34, 260 / 146, 0.05, 30);
-    return true;
-  } catch (_err) {
-    webglFailed = true;
-    return false;
+function getThumbnailTier() {
+  const s = getState()?.settings || {};
+  const preset = s.graphicsPreset || 'balanced';
+  const texQ = Number(s.textureQuality) || 512;
+  const hw = probeHardware();
+  if (preset === 'ultra_low' || preset === 'performance' || texQ <= 256) {
+    return { w: 260, h: 146, perf: Boolean(s.performanceMode), texQ: 256, aniso: 1 };
   }
+  if (preset === 'high' || preset === 'ultra' || texQ >= 1024) {
+    return {
+      w: 520,
+      h: 292,
+      perf: false,
+      texQ: 1024,
+      aniso: Math.min(s.anisotropy || 4, hw.maxAnisotropy || 1),
+    };
+  }
+  return {
+    w: 390,
+    h: 219,
+    perf: Boolean(s.performanceMode),
+    texQ: 512,
+    aniso: Math.min(s.anisotropy || 2, hw.maxAnisotropy || 1),
+  };
 }
 
-export function getWeaponSignature(weaponDef, customConfig) {
-  if (!customConfig) return `${weaponDef.id}:default`;
-  return `${weaponDef.id}:${JSON.stringify({
+function ensureOffscreen(w, h) {
+  if (webglFailed) return false;
+  if (!sharedRenderer) {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      sharedRenderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: true,
+        preserveDrawingBuffer: true,
+        powerPreference: 'low-power',
+      });
+      sharedRenderer.setSize(w, h, false);
+      sharedRenderer.setPixelRatio(1);
+      sharedRenderer.outputColorSpace = THREE.SRGBColorSpace;
+      sharedRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+      sharedRenderer.toneMappingExposure = 1.18;
+      sharedRenderer.setClearColor(0x000000, 0);
+
+      sharedScene = new THREE.Scene();
+      const amb = new THREE.AmbientLight(0xf1f5f9, 1.9);
+      sharedScene.add(amb);
+      const key = new THREE.DirectionalLight(0xffffff, 2.8);
+      key.position.set(3, 4, 4);
+      sharedScene.add(key);
+      const rim = new THREE.DirectionalLight(0x7dd3fc, 1.7);
+      rim.position.set(-4, 2, -3);
+      sharedScene.add(rim);
+      const front = new THREE.DirectionalLight(0xe2e8f0, 1.35);
+      front.position.set(0, -1, 5);
+      sharedScene.add(front);
+
+      sharedCamera = new THREE.PerspectiveCamera(34, w / h, 0.05, 30);
+      currentW = w;
+      currentH = h;
+      return true;
+    } catch (_err) {
+      webglFailed = true;
+      return false;
+    }
+  }
+  if (currentW !== w || currentH !== h) {
+    sharedRenderer.setSize(w, h, false);
+    sharedCamera.aspect = w / h;
+    sharedCamera.updateProjectionMatrix();
+    currentW = w;
+    currentH = h;
+  }
+  return true;
+}
+
+export function getWeaponSignature(weaponDef, customConfig, tierTag = '') {
+  const prefix = tierTag ? `${weaponDef.id}:@${tierTag}:` : `${weaponDef.id}:`;
+  if (!customConfig) return `${prefix}default`;
+  return `${prefix}${JSON.stringify({
     a: customConfig.attachments,
     z: customConfig.zones,
     c: customConfig.camo,
@@ -61,15 +106,22 @@ export function getWeaponSignature(weaponDef, customConfig) {
 }
 
 export function renderWeaponThumbnail(weaponDef, customConfig = null) {
-  const sig = getWeaponSignature(weaponDef, customConfig);
+  const tier = getThumbnailTier();
+  const tierTag = `${tier.w}x${tier.h}`;
+  const sig = getWeaponSignature(weaponDef, customConfig, tierTag);
   if (thumbCache.has(sig)) return thumbCache.get(sig);
 
-  if (!ensureOffscreen()) {
+  if (!ensureOffscreen(tier.w, tier.h)) {
     return null;
   }
 
   const holder = new THREE.Group();
-  const model = buildWeaponModel(weaponDef, customConfig, { performanceMode: false, showLaserBeam: false });
+  const model = buildWeaponModel(weaponDef, customConfig, {
+    performanceMode: tier.perf,
+    showLaserBeam: false,
+    textureQuality: tier.texQ,
+    anisotropy: tier.aniso,
+  });
   model.rotation.y = Math.PI * 0.42;
   model.rotation.x = 0.08;
   model.rotation.z = -0.14;
@@ -93,13 +145,7 @@ export function renderWeaponThumbnail(weaponDef, customConfig = null) {
   const dataUrl = sharedRenderer.domElement.toDataURL('image/png');
 
   sharedScene.remove(holder);
-  holder.traverse((obj) => {
-    if (obj.geometry) obj.geometry.dispose();
-    if (obj.material) {
-      if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-      else obj.material.dispose();
-    }
-  });
+  disposeObject3D(holder);
 
   if (thumbCache.size > 160) {
     const firstKey = thumbCache.keys().next().value;
