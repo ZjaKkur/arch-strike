@@ -410,7 +410,8 @@ export function renderHud(hudRoot, data) {
   }
 
   // Theme-specific fast DOM updates
-  const safeWeapon = escapeHtml(data.weaponName) + (data.pap ? ' ★PAP' : '');
+  const safeOfficial = data.weaponOfficialName ? ` <span class="hud-weapon-official">· ${escapeHtml(data.weaponOfficialName)}</span>` : '';
+  const safeWeapon = escapeHtml(data.weaponName) + safeOfficial + (data.pap ? ' ★PAP' : '');
   if (theme === 'cod') {
     refs.hpLabel.textContent = `SALUD ${data.health}`;
     refs.arLabel.textContent = `ESC ${data.armor}`;
@@ -541,7 +542,7 @@ export function renderWeaponWheel(el, slots, activeIdx, onSelect, hoverIdx = act
       ${slots.map((sl, i) => `
         <button class="wheel-slot ${i === hoverIdx ? 'active' : ''}" data-wheel="${i}" style="left:${positions[i].left};top:${positions[i].top};">
           <div style="font-size:9px;color:var(--amber);">[${i + 1}] ${escapeHtml(sl.slot.toUpperCase())}</div>
-          <div>${escapeHtml(sl.name)}</div>
+          <div>${escapeHtml(sl.name)}${sl.officialName ? `<span class="w-card-official"> · ${escapeHtml(sl.officialName)}</span>` : ''}</div>
         </button>
       `).join('')}
     </div>

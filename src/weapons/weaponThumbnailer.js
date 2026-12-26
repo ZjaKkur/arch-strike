@@ -161,6 +161,10 @@ export function invalidateWeaponThumbnail(weaponId) {
   }
 }
 
+export function invalidateAllWeaponThumbnails() {
+  thumbCache.clear();
+}
+
 export function disposeThumbnailer() {
   if (sharedRenderer) {
     sharedRenderer.dispose();

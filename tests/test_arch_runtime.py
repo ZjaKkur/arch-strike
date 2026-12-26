@@ -141,6 +141,89 @@ class TestArchRuntime(unittest.TestCase):
                     self.assertEqual(resp.headers.get("Content-Type"), "model/gltf-binary")
                     self.assertEqual(resp.read(), b"glTF")
 
+    def test_state_api_persistence_across_ports_and_reset(self) -> None:
+        import json
+        from arch_strike_arch.storage import get_save_file
+
+        old_d = os.environ.get("XDG_DATA_HOME")
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                data_home = Path(tmp) / "share"
+                root = Path(tmp) / "web"
+                root.mkdir(parents=True, exist_ok=True)
+                (root / "index.html").write_text("ok", encoding="utf-8")
+                os.environ["XDG_DATA_HOME"] = str(data_home)
+
+                sample = {
+                    "version": 2,
+                    "profile": {"name": "Operador", "credits": 77777, "kills": 42},
+                    "weaponConfigs": {"scar_h": {"customName": "Mi Bestia"}},
+                }
+                payload = json.dumps(sample).encode("utf-8")
+
+                with LocalAssetServer(root) as srv1:
+                    port1 = srv1.port
+                    with urlopen(f"{srv1.base_url}/api/state") as resp:
+                        self.assertEqual(resp.status, 204)
+
+                    # Invalid JSON rejected with 400
+                    bad_req = Request(
+                        f"{srv1.base_url}/api/state",
+                        data=b"{not-json",
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with self.assertRaises(HTTPError) as ctx400:
+                        urlopen(bad_req)
+                    self.assertEqual(ctx400.exception.code, 400)
+
+                    # Oversized payload rejected with 413
+                    big_req = Request(
+                        f"{srv1.base_url}/api/state",
+                        data=b'{"x":"' + (b"a" * (513 * 1024)) + b'"}',
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with self.assertRaises(HTTPError) as ctx413:
+                        urlopen(big_req)
+                    self.assertEqual(ctx413.exception.code, 413)
+
+                    # Save valid state atomically
+                    post_req = Request(
+                        f"{srv1.base_url}/api/state",
+                        data=payload,
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urlopen(post_req) as resp:
+                        self.assertEqual(resp.status, 200)
+                        body = json.loads(resp.read().decode("utf-8"))
+                        self.assertTrue(body["ok"])
+
+                save_file = get_save_file()
+                self.assertTrue(save_file.is_file())
+
+                # Re-open a brand new server on a different random port and confirm disk persistence
+                with LocalAssetServer(root) as srv2:
+                    port2 = srv2.port
+                    self.assertNotEqual(port1, port2)
+                    with urlopen(f"{srv2.base_url}/api/state") as resp:
+                        self.assertEqual(resp.status, 200)
+                        loaded = json.loads(resp.read().decode("utf-8"))
+                        self.assertEqual(loaded["profile"]["credits"], 77777)
+                        self.assertEqual(loaded["weaponConfigs"]["scar_h"]["customName"], "Mi Bestia")
+
+                    reset_saved_data()
+                    self.assertFalse(save_file.exists())
+
+                    with urlopen(f"{srv2.base_url}/api/state") as resp:
+                        self.assertEqual(resp.status, 204)
+        finally:
+            if old_d is None:
+                os.environ.pop("XDG_DATA_HOME", None)
+            else:
+                os.environ["XDG_DATA_HOME"] = old_d
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -51,23 +51,211 @@ function applyGunsmithSlots(root, mats, reticleColor = '#ef4444') {
       o.material.userData = { sharedAsset: false };
       return;
     }
-    if (matName === 'mat_receiver' || meshName.includes('receiver') || meshName.includes('frame')) {
+    if (matName === 'mat_brass') {
+      // Keep brass ammo belts / cartridge stacks in natural brass
+      return;
+    }
+    if (matName === 'mat_receiver') {
       o.material = mats.receiver;
       o.userData.gunsmithSlot = 'receiver';
-    } else if (matName === 'mat_barrel' || meshName.includes('barrel') || meshName === 'part_slide') {
+    } else if (matName === 'mat_barrel') {
       o.material = mats.barrel;
       o.userData.gunsmithSlot = 'barrel';
-    } else if (matName === 'mat_stock' || meshName.includes('stock') || meshName.includes('grip')) {
+    } else if (matName === 'mat_stock') {
       o.material = mats.stock;
       o.userData.gunsmithSlot = 'stock';
-    } else if (matName === 'mat_mag' || meshName.includes('mag') || meshName === 'part_bolt') {
+    } else if (matName === 'mat_mag') {
       o.material = mats.mag;
       o.userData.gunsmithSlot = 'mag';
-    } else if (matName === 'mat_darkmetal' || meshName.includes('dark')) {
+    } else if (matName === 'mat_darkmetal') {
       o.material = mats.darkMetal;
       o.userData.gunsmithSlot = 'darkMetal';
+    } else if (meshName.includes('dark')) {
+      o.material = mats.darkMetal;
+      o.userData.gunsmithSlot = 'darkMetal';
+    } else if (meshName.includes('receiver') || meshName.includes('frame') || meshName.includes('blade')) {
+      o.material = mats.receiver;
+      o.userData.gunsmithSlot = 'receiver';
+    } else if (meshName.includes('barrel') || meshName === 'part_slide' || meshName.includes('edge')) {
+      o.material = mats.barrel;
+      o.userData.gunsmithSlot = 'barrel';
+    } else if (meshName.includes('stock') || meshName.includes('grip') || meshName.includes('forend') || meshName.includes('pump')) {
+      o.material = mats.stock;
+      o.userData.gunsmithSlot = 'stock';
+    } else if (meshName.includes('mag') || meshName === 'part_bolt' || meshName.includes('cylinder') || meshName.includes('guard')) {
+      o.material = mats.mag;
+      o.userData.gunsmithSlot = 'mag';
     }
   });
+}
+
+const WEAPON_FAMILY_BY_ID = {
+  // AR / M4
+  m4a1: { assetId: 'weapon_m4a1', family: 'ar', barrelAnchorZ: -0.14, defaultBarrelLen: 0.42 },
+  ar15: { assetId: 'weapon_m4a1', family: 'ar', barrelAnchorZ: -0.14, defaultBarrelLen: 0.42 },
+  m16a4: { assetId: 'weapon_m4a1', family: 'ar', barrelAnchorZ: -0.14, defaultBarrelLen: 0.42 },
+  ss2: { assetId: 'weapon_m4a1', family: 'ar', barrelAnchorZ: -0.14, defaultBarrelLen: 0.42 },
+  honey_badger: { assetId: 'weapon_m4a1', family: 'ar', barrelAnchorZ: -0.14, defaultBarrelLen: 0.42 },
+  g36c: { assetId: 'weapon_m4a1', family: 'ar', barrelAnchorZ: -0.14, defaultBarrelLen: 0.42 },
+  m7: { assetId: 'weapon_m4a1', family: 'ar', barrelAnchorZ: -0.14, defaultBarrelLen: 0.42 },
+  // SCAR / Battle Rifle / DMR
+  scar_h: { assetId: 'weapon_scar_dmr', family: 'scar', barrelAnchorZ: -0.27, defaultBarrelLen: 0.45 },
+  scar_ssr: { assetId: 'weapon_scar_dmr', family: 'scar', barrelAnchorZ: -0.27, defaultBarrelLen: 0.45 },
+  m110_sass: { assetId: 'weapon_scar_dmr', family: 'scar', barrelAnchorZ: -0.27, defaultBarrelLen: 0.45 },
+  mk14_ebr: { assetId: 'weapon_scar_dmr', family: 'scar', barrelAnchorZ: -0.27, defaultBarrelLen: 0.45 },
+  // AK / Eastern Assault
+  akm: { assetId: 'weapon_ak', family: 'ak', barrelAnchorZ: -0.305, defaultBarrelLen: 0.44 },
+  ak15: { assetId: 'weapon_ak', family: 'ak', barrelAnchorZ: -0.305, defaultBarrelLen: 0.44 },
+  as_val: { assetId: 'weapon_ak', family: 'ak', barrelAnchorZ: -0.305, defaultBarrelLen: 0.44 },
+  // Bullpup / P90
+  famas: { assetId: 'weapon_bullpup', family: 'bullpup', barrelAnchorZ: -0.18, defaultBarrelLen: 0.44 },
+  aug: { assetId: 'weapon_bullpup', family: 'bullpup', barrelAnchorZ: -0.18, defaultBarrelLen: 0.44 },
+  p90: { assetId: 'weapon_p90', family: 'p90', barrelAnchorZ: -0.17, defaultBarrelLen: 0.28 },
+  // SMG
+  mp5: { assetId: 'weapon_smg', family: 'smg', barrelAnchorZ: -0.23, defaultBarrelLen: 0.28 },
+  mp7: { assetId: 'weapon_smg', family: 'smg', barrelAnchorZ: -0.23, defaultBarrelLen: 0.28 },
+  mpx: { assetId: 'weapon_smg', family: 'smg', barrelAnchorZ: -0.23, defaultBarrelLen: 0.28 },
+  ump45: { assetId: 'weapon_smg', family: 'smg', barrelAnchorZ: -0.23, defaultBarrelLen: 0.28 },
+  vector: { assetId: 'weapon_smg_vector', family: 'vector', barrelAnchorZ: -0.195, defaultBarrelLen: 0.24 },
+  mac10: { assetId: 'weapon_smg_mac10', family: 'mac10', barrelAnchorZ: -0.118, defaultBarrelLen: 0.20 },
+  // Sniper
+  r700: { assetId: 'weapon_sniper', family: 'sniper', barrelAnchorZ: -0.22, defaultBarrelLen: 0.70 },
+  awp: { assetId: 'weapon_sniper', family: 'sniper', barrelAnchorZ: -0.22, defaultBarrelLen: 0.70 },
+  intervention: { assetId: 'weapon_sniper', family: 'sniper', barrelAnchorZ: -0.22, defaultBarrelLen: 0.70 },
+  barrett50: { assetId: 'weapon_sniper', family: 'sniper', barrelAnchorZ: -0.22, defaultBarrelLen: 0.70 },
+  // Shotgun
+  r870: { assetId: 'weapon_shotgun_pump', family: 'shotgun_pump', barrelAnchorZ: -0.14, defaultBarrelLen: 0.50 },
+  bm4: { assetId: 'weapon_shotgun_pump', family: 'shotgun_pump', barrelAnchorZ: -0.14, defaultBarrelLen: 0.50 },
+  spas12: { assetId: 'weapon_shotgun_pump', family: 'shotgun_pump', barrelAnchorZ: -0.14, defaultBarrelLen: 0.50 },
+  aa12: { assetId: 'weapon_shotgun_pump', family: 'shotgun_pump', barrelAnchorZ: -0.14, defaultBarrelLen: 0.50 },
+  dbs12: { assetId: 'weapon_shotgun_double', family: 'shotgun_double', barrelAnchorZ: 0.0, defaultBarrelLen: 0.54, localBreakBarrel: true },
+  shorty12: { assetId: 'weapon_shotgun_double', family: 'shotgun_double', barrelAnchorZ: 0.0, defaultBarrelLen: 0.54, localBreakBarrel: true },
+  // LMG
+  m249: { assetId: 'weapon_lmg', family: 'lmg', barrelAnchorZ: -0.32, defaultBarrelLen: 0.50 },
+  hamr: { assetId: 'weapon_lmg', family: 'lmg', barrelAnchorZ: -0.32, defaultBarrelLen: 0.50 },
+  mg36: { assetId: 'weapon_lmg', family: 'lmg', barrelAnchorZ: -0.32, defaultBarrelLen: 0.50 },
+  rpk16: { assetId: 'weapon_lmg', family: 'lmg', barrelAnchorZ: -0.32, defaultBarrelLen: 0.50 },
+  // Pistols & Revolver
+  p320: { assetId: 'weapon_p320', family: 'pistol', barrelAnchorZ: -0.048, defaultBarrelLen: 0.17, isPistol: true },
+  g18: { assetId: 'weapon_p320', family: 'pistol', barrelAnchorZ: -0.048, defaultBarrelLen: 0.17, isPistol: true },
+  usp_s: { assetId: 'weapon_p320', family: 'pistol', barrelAnchorZ: -0.048, defaultBarrelLen: 0.17, isPistol: true },
+  fiveseven: { assetId: 'weapon_p320', family: 'pistol', barrelAnchorZ: -0.048, defaultBarrelLen: 0.17, isPistol: true },
+  m1911: { assetId: 'weapon_pistol_heavy', family: 'pistol_heavy', barrelAnchorZ: -0.062, defaultBarrelLen: 0.19, isPistol: true },
+  deagle: { assetId: 'weapon_pistol_heavy', family: 'pistol_heavy', barrelAnchorZ: -0.062, defaultBarrelLen: 0.19, isPistol: true },
+  python357: { assetId: 'weapon_revolver', family: 'revolver', barrelAnchorZ: -0.073, defaultBarrelLen: 0.22, isPistol: true },
+};
+
+export function resolveWeaponChassis(weaponDef) {
+  if (!weaponDef) return WEAPON_FAMILY_BY_ID.m4a1;
+  if (weaponDef.slot === 'melee') {
+    return { assetId: `melee_${weaponDef.id}`, family: 'melee', isMelee: true };
+  }
+  if (WEAPON_FAMILY_BY_ID[weaponDef.id]) return WEAPON_FAMILY_BY_ID[weaponDef.id];
+  const shape = weaponDef.blueprint?.shape || 'ar';
+  if (shape === 'ak') return WEAPON_FAMILY_BY_ID.akm;
+  if (shape === 'bullpup') return WEAPON_FAMILY_BY_ID.famas;
+  if (shape === 'p90') return WEAPON_FAMILY_BY_ID.p90;
+  if (shape === 'smg') return WEAPON_FAMILY_BY_ID.mp5;
+  if (shape === 'mac') return WEAPON_FAMILY_BY_ID.mac10;
+  if (shape === 'sniper') return WEAPON_FAMILY_BY_ID.awp;
+  if (shape === 'dmr') return WEAPON_FAMILY_BY_ID.scar_ssr;
+  if (shape === 'double_barrel') return WEAPON_FAMILY_BY_ID.dbs12;
+  if (shape === 'shotgun') return WEAPON_FAMILY_BY_ID.r870;
+  if (shape === 'lmg') return WEAPON_FAMILY_BY_ID.m249;
+  if (shape === 'revolver') return WEAPON_FAMILY_BY_ID.python357;
+  if (shape === 'pistol') return WEAPON_FAMILY_BY_ID.p320;
+  return WEAPON_FAMILY_BY_ID.m4a1;
+}
+
+function resolveStockAssetId(family, bp, stockId) {
+  if (stockId === 'no_stock') return null;
+  if (family === 'pistol' || family === 'pistol_heavy' || family === 'revolver' || family === 'bullpup' || family === 'p90') {
+    return null;
+  }
+  if (bp?.stockType === 'none' && stockId === 'standard') {
+    return null;
+  }
+  if (family === 'scar') {
+    if (stockId === 'skeleton') return 'att_stock_scar_skeleton';
+    if (stockId === 'heavy_precision') return 'att_stock_scar_heavy';
+    return bp?.stockType === 'heavy' ? 'att_stock_scar_heavy' : 'att_stock_scar_std';
+  }
+  if (family === 'ak') {
+    if (stockId === 'skeleton') return 'att_stock_ak_triangle';
+    if (stockId === 'heavy_precision') return 'att_stock_heavy';
+    if (bp?.stockType === 'wood') return 'att_stock_ak_wood';
+    if (bp?.stockType === 'skeleton') return 'att_stock_ak_triangle';
+    return 'att_stock_tactical';
+  }
+  if (family === 'smg' || family === 'vector' || family === 'mac10') {
+    if (stockId === 'skeleton') return 'att_stock_skeleton';
+    if (stockId === 'heavy_precision') return 'att_stock_tactical';
+    return 'att_stock_smg_retract';
+  }
+  if (family === 'sniper') {
+    if (stockId === 'skeleton') return 'att_stock_skeleton';
+    if (stockId === 'heavy_precision') return 'att_stock_sniper_heavy';
+    return bp?.stockType === 'skeleton' ? 'att_stock_skeleton' : 'att_stock_sniper_heavy';
+  }
+  if (family === 'shotgun_pump' || family === 'shotgun_double') {
+    if (stockId === 'skeleton') return 'att_stock_shotgun_fold';
+    if (stockId === 'heavy_precision') return 'att_stock_shotgun_full';
+    if (bp?.stockType === 'skeleton') return 'att_stock_shotgun_fold';
+    if (bp?.stockType === 'adjustable') return 'att_stock_tactical';
+    return 'att_stock_shotgun_full';
+  }
+  if (family === 'lmg') {
+    if (stockId === 'skeleton') return 'att_stock_skeleton';
+    if (stockId === 'heavy_precision') return 'att_stock_lmg_heavy';
+    if (bp?.stockType === 'skeleton') return 'att_stock_skeleton';
+    if (bp?.stockType === 'adjustable') return 'att_stock_tactical';
+    return 'att_stock_lmg_heavy';
+  }
+  // AR / M4 family
+  if (stockId === 'skeleton') return 'att_stock_skeleton';
+  if (stockId === 'heavy_precision') return 'att_stock_heavy';
+  if (bp?.stockType === 'skeleton') return 'att_stock_skeleton';
+  if (bp?.stockType === 'full') return 'att_stock_heavy';
+  return 'att_stock_tactical';
+}
+
+function resolveMagAssetId(weaponDef, family, bp, magId) {
+  if (family === 'revolver' || family === 'shotgun_double') return null;
+  if (family === 'shotgun_pump') {
+    if (magId === 'drum' || bp?.magType === 'drum') return 'att_mag_ar_drum';
+    return null; // tube-fed shotguns keep tubular magazine integrated in chassis
+  }
+  if (family === 'p90') return 'att_mag_p90_top';
+  if (magId === 'drum') {
+    if (family === 'lmg' && weaponDef?.id === 'm249') return 'att_mag_lmg_box';
+    return 'att_mag_ar_drum';
+  }
+  if (family === 'scar') return 'att_mag_scar_762';
+  if (family === 'ak') return 'att_mag_ak_curved';
+  if (family === 'smg' || family === 'vector' || family === 'mac10') {
+    return bp?.magType === 'curved' ? 'att_mag_smg_curved' : 'att_mag_smg_stick';
+  }
+  if (family === 'sniper') return 'att_mag_sniper_box';
+  if (family === 'lmg') {
+    return weaponDef?.id === 'm249' ? 'att_mag_lmg_box' : 'att_mag_ar_drum';
+  }
+  if (family === 'pistol' || family === 'pistol_heavy') {
+    return magId === 'extended' ? 'att_mag_pistol_ext' : 'att_mag_pistol_std';
+  }
+  return 'att_mag_ar_std';
+}
+
+function resolveMuzzleAssetId(family, effMuzzleId) {
+  if (effMuzzleId === 'tactical_silencer' || effMuzzleId === 'monolithic_silencer') return 'att_muzzle_silencer';
+  if (family === 'sniper' && (effMuzzleId === 'muzzle_brake' || effMuzzleId === 'compensator')) {
+    return 'att_muzzle_sniper_brake';
+  }
+  if ((family === 'shotgun_pump' || family === 'shotgun_double') && (effMuzzleId === 'muzzle_brake' || effMuzzleId === 'compensator' || effMuzzleId === 'flash_hider')) {
+    return 'att_muzzle_shotgun_choke';
+  }
+  if (effMuzzleId === 'compensator' || effMuzzleId === 'muzzle_brake') return 'att_muzzle_brake';
+  if (effMuzzleId === 'flash_hider') return 'att_muzzle_flash_hider';
+  return null;
 }
 
 function buildCharm(charmId) {
@@ -111,11 +299,24 @@ function buildCharm(charmId) {
   return g;
 }
 
-function buildModularGlbWeapon(weaponDef, cfg, mats, options) {
-  const isP320 = weaponDef.id === 'p320';
-  const chassisId = isP320 ? 'weapon_p320' : 'weapon_m4a1';
+function shiftBakedZAroundAnchor(mesh, anchorZ, scaleZ) {
+  if (!mesh?.geometry) return;
+  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+  const bb = mesh.geometry.boundingBox;
+  if (!bb) return;
+  const centerZ = (bb.min.z + bb.max.z) * 0.5;
+  mesh.position.z = (centerZ - anchorZ) * (scaleZ - 1);
+}
+
+function buildModularGlbWeapon(weaponDef, cfg, mats, options, spec) {
+  const chassisId = spec.assetId;
   const chassis = assetManager.cloneModel(chassisId);
   if (!chassis) return null;
+
+  const isPistol = Boolean(spec.isPistol);
+  const family = spec.family;
+  const bp = weaponDef.blueprint || {};
+  const attachmentAssetIds = [];
 
   const root = new THREE.Group();
   root.name = `Modular_${weaponDef.id}`;
@@ -132,37 +333,55 @@ function buildModularGlbWeapon(weaponDef, cfg, mats, options) {
 
   applyGunsmithSlots(chassis, mats, cfg.reticleColor);
 
-  // Barrel length modifier around receiver junction
-  const barrelPart = chassis.getObjectByName('part_barrel_assembly');
-  const sockMuzzle = chassis.getObjectByName('socket_muzzle');
-  const baseMuzzlePointNode = chassis.getObjectByName('muzzle_point');
-  let barrelScale = 1.0;
-  if (barrelId === 'short_cqb') barrelScale = 0.76;
-  else if (barrelId === 'long_heavy') barrelScale = 1.22;
-  else if (barrelId === 'fluted') barrelScale = 1.1;
-  else if (barrelId === 'integrated_silencer') barrelScale = 0.94;
-  if (barrelPart && barrelScale !== 1.0) {
-    const anchorZ = isP320 ? -0.048 : -0.14;
-    const origZ = barrelPart.position.z;
-    barrelPart.scale.z = barrelScale;
-    barrelPart.position.z = anchorZ + (origZ - anchorZ) * barrelScale;
-    if (sockMuzzle) {
-      sockMuzzle.position.z = anchorZ + (sockMuzzle.position.z - anchorZ) * barrelScale;
-    }
-    if (baseMuzzlePointNode) {
-      baseMuzzlePointNode.position.z = anchorZ + (baseMuzzlePointNode.position.z - anchorZ) * barrelScale;
-    }
-  }
-
-  // Iron sights visibility (hide flip-up / 3-dot posts when an optic is mounted)
+  // Barrel length modifier (combines weapon blueprint ratio + barrel attachment)
+  const breakGroup = chassis.getObjectByName('part_barrel_break');
+  const barrelScope = spec.localBreakBarrel && breakGroup ? breakGroup : chassis;
+  const barrelPart = barrelScope.getObjectByName('part_barrel_assembly');
+  const sockMuzzle = barrelScope.getObjectByName('socket_muzzle');
+  const baseMuzzlePointNode = barrelScope.getObjectByName('muzzle_point');
+  const ironFront = barrelScope.getObjectByName('part_iron_front');
   const ironRear = chassis.getObjectByName('part_iron_rear');
-  const ironFront = chassis.getObjectByName('part_iron_front');
-  if (opticId !== 'iron') {
-    if (ironRear) ironRear.visible = false;
-    if (ironFront) ironFront.visible = false;
+
+  let barrelAttScale = 1.0;
+  if (barrelId === 'short_cqb') barrelAttScale = 0.76;
+  else if (barrelId === 'long_heavy') barrelAttScale = 1.22;
+  else if (barrelId === 'fluted') barrelAttScale = 1.1;
+  else if (barrelId === 'integrated_silencer') barrelAttScale = 0.94;
+
+  const bpRatio = bp.barrelLen && spec.defaultBarrelLen ? (bp.barrelLen / spec.defaultBarrelLen) : 1.0;
+  const minScale = spec.localBreakBarrel ? 0.44 : 0.76;
+  const barrelScale = Math.max(minScale, Math.min(1.30, bpRatio * barrelAttScale));
+
+  if (barrelPart && Math.abs(barrelScale - 1.0) > 0.015) {
+    const anchorZ = spec.barrelAnchorZ ?? -0.14;
+    if (spec.localBreakBarrel) {
+      barrelPart.scale.z = barrelScale;
+      const forendMesh = barrelScope.getObjectByName('mesh_forend');
+      if (forendMesh) forendMesh.scale.z = Math.max(0.55, Math.min(1.0, barrelScale * 1.18));
+      if (sockMuzzle) sockMuzzle.position.z *= barrelScale;
+      if (baseMuzzlePointNode) baseMuzzlePointNode.position.z *= barrelScale;
+      if (ironFront) shiftBakedZAroundAnchor(ironFront, 0, barrelScale);
+    } else {
+      const origZ = barrelPart.position.z;
+      barrelPart.scale.z = barrelScale;
+      barrelPart.position.z = anchorZ + (origZ - anchorZ) * barrelScale;
+      if (sockMuzzle) {
+        sockMuzzle.position.z = anchorZ + (sockMuzzle.position.z - anchorZ) * barrelScale;
+      }
+      if (baseMuzzlePointNode) {
+        baseMuzzlePointNode.position.z = anchorZ + (baseMuzzlePointNode.position.z - anchorZ) * barrelScale;
+      }
+      if (ironFront && !ironFront.geometry?.boundingBox) ironFront.geometry?.computeBoundingBox();
+      if (ironFront?.geometry?.boundingBox) {
+        const bb = ironFront.geometry.boundingBox;
+        if ((bb.min.z + bb.max.z) * 0.5 < anchorZ - 0.05) {
+          shiftBakedZAroundAnchor(ironFront, anchorZ, barrelScale);
+        }
+      }
+    }
   }
 
-  // Optic attachment
+  // Iron sights visibility + optional raised carry handle (M16A4, SS2, FAMAS, G36C, MG36)
   let eyeNode = chassis.getObjectByName('eye_point');
   const sockOptic = chassis.getObjectByName('socket_optic');
   const opticAssetMap = {
@@ -173,29 +392,45 @@ function buildModularGlbWeapon(weaponDef, cfg, mats, options) {
     sniper_10x: 'att_optic_scope',
     thermal: 'att_optic_thermal',
   };
-  if (sockOptic && opticAssetMap[opticId] && assetManager.has(opticAssetMap[opticId])) {
-    const opt = assetManager.cloneModel(opticAssetMap[opticId]);
-    applyGunsmithSlots(opt, mats, cfg.reticleColor);
-    sockOptic.add(opt);
-    const optEye = opt.getObjectByName('eye_point');
-    if (optEye) eyeNode = optEye;
+  if (opticId !== 'iron') {
+    if (ironRear) ironRear.visible = false;
+    if (ironFront) ironFront.visible = false;
+    if (sockOptic && opticAssetMap[opticId] && assetManager.has(opticAssetMap[opticId])) {
+      const optId = opticAssetMap[opticId];
+      const opt = assetManager.cloneModel(optId);
+      applyGunsmithSlots(opt, mats, cfg.reticleColor);
+      sockOptic.add(opt);
+      attachmentAssetIds.push(optId);
+      const optEye = opt.getObjectByName('eye_point');
+      if (optEye) eyeNode = optEye;
+    }
+  } else if (bp.carryHandle && sockOptic && assetManager.has('att_carry_handle')) {
+    if (ironRear) ironRear.visible = false;
+    const ch = assetManager.cloneModel('att_carry_handle');
+    applyGunsmithSlots(ch, mats, cfg.reticleColor);
+    sockOptic.add(ch);
+    attachmentAssetIds.push('att_carry_handle');
+    const chEye = ch.getObjectByName('eye_point');
+    if (chEye) eyeNode = chEye;
   }
 
-  // Muzzle attachment
+  // Muzzle attachment (family-adapted brake/choke/silencer)
   let muzzleNode = baseMuzzlePointNode;
   const effMuzzleId = barrelId === 'integrated_silencer' ? 'tactical_silencer' : muzzleId;
-  const muzzleAssetMap = {
-    tactical_silencer: 'att_muzzle_silencer',
-    monolithic_silencer: 'att_muzzle_silencer',
-    compensator: 'att_muzzle_brake',
-    muzzle_brake: 'att_muzzle_brake',
-    flash_hider: 'att_muzzle_flash_hider',
-  };
-  if (sockMuzzle && muzzleAssetMap[effMuzzleId] && assetManager.has(muzzleAssetMap[effMuzzleId])) {
-    const muz = assetManager.cloneModel(muzzleAssetMap[effMuzzleId]);
-    if (effMuzzleId === 'monolithic_silencer') muz.scale.set(1.08, 1.08, 1.22);
+  const muzAssetId = resolveMuzzleAssetId(family, effMuzzleId);
+  if (sockMuzzle && muzAssetId && assetManager.has(muzAssetId)) {
+    const muz = assetManager.cloneModel(muzAssetId);
+    let mScale = isPistol ? 0.78 : (family === 'sniper' || family === 'lmg') ? 1.08 : 1.0;
+    if (family === 'shotgun_double') {
+      muz.scale.set(1.32, 0.88, 0.90);
+    } else if (effMuzzleId === 'monolithic_silencer') {
+      muz.scale.set(mScale * 1.08, mScale * 1.08, mScale * 1.22);
+    } else if (mScale !== 1.0) {
+      muz.scale.setScalar(mScale);
+    }
     applyGunsmithSlots(muz, mats, cfg.reticleColor);
     sockMuzzle.add(muz);
+    attachmentAssetIds.push(muzAssetId);
     const mm = muz.getObjectByName('muzzle_point');
     if (mm) muzzleNode = mm;
   }
@@ -204,6 +439,7 @@ function buildModularGlbWeapon(weaponDef, cfg, mats, options) {
   let gripLeftNode = chassis.getObjectByName('grip_left');
   let flashlightNode = null;
   const sockUnder = chassis.getObjectByName('socket_underbarrel');
+  const effUnderId = (underId === 'none' && bp.bipod) ? 'bipod' : underId;
   const underAssetMap = {
     vertical_grip: 'att_under_vertical',
     merc_grip: 'att_under_vertical',
@@ -211,13 +447,16 @@ function buildModularGlbWeapon(weaponDef, cfg, mats, options) {
     bipod: 'att_under_bipod',
     flashlight: 'att_under_flashlight',
   };
-  if (sockUnder && underAssetMap[underId] && assetManager.has(underAssetMap[underId])) {
-    const ub = assetManager.cloneModel(underAssetMap[underId]);
-    if (underId === 'merc_grip') ub.scale.set(1, 0.8, 1);
+  if (sockUnder && underAssetMap[effUnderId] && assetManager.has(underAssetMap[effUnderId])) {
+    const ubId = underAssetMap[effUnderId];
+    const ub = assetManager.cloneModel(ubId);
+    if (effUnderId === 'merc_grip') ub.scale.set(1, 0.8, 1);
+    if (family === 'shotgun_double' && effUnderId === 'bipod') ub.scale.setScalar(0.85);
     applyGunsmithSlots(ub, mats, cfg.reticleColor);
     sockUnder.add(ub);
+    attachmentAssetIds.push(ubId);
     const ug = ub.getObjectByName('grip_left');
-    if (ug && !isP320) gripLeftNode = ug;
+    if (ug && !isPistol && effUnderId !== 'bipod') gripLeftNode = ug;
     const fl = ub.getObjectByName('flashlight_point');
     if (fl) flashlightNode = fl;
   }
@@ -230,11 +469,12 @@ function buildModularGlbWeapon(weaponDef, cfg, mats, options) {
     const lColor = laserId === 'green_5mw' ? '#22c55e' : laserId === 'blue_tac' ? '#38bdf8' : '#ef4444';
     const peq = assetManager.cloneModel('att_laser_peq');
     applyGunsmithSlots(peq, mats, cfg.reticleColor);
-    if (isP320) {
-      peq.scale.setScalar(0.75);
+    if (isPistol) {
+      peq.scale.setScalar(0.72);
       peq.rotation.z = -Math.PI / 2;
     }
     sockLaser.add(peq);
+    attachmentAssetIds.push('att_laser_peq');
     laserNode = peq.getObjectByName('laser_origin') || peq;
     const dot = new THREE.Mesh(
       new THREE.SphereGeometry(0.0045, 6, 6),
@@ -253,38 +493,46 @@ function buildModularGlbWeapon(weaponDef, cfg, mats, options) {
     }
   }
 
-  // Magazine (animated during multi-phase reload!)
+  // Magazine (family-adapted & animated during multi-phase reload!)
   let animMag = null;
   const sockMag = chassis.getObjectByName('socket_mag');
-  const magAssetId = isP320
-    ? (magId === 'drum' ? 'att_mag_ar_drum' : 'att_mag_pistol_std')
-    : (magId === 'drum' ? 'att_mag_ar_drum' : 'att_mag_ar_std');
-  if (sockMag && assetManager.has(magAssetId)) {
+  const magAssetId = resolveMagAssetId(weaponDef, family, bp, magId);
+  if (sockMag && magAssetId && assetManager.has(magAssetId)) {
     const mag = assetManager.cloneModel(magAssetId);
-    if (isP320 && magId === 'drum') mag.scale.setScalar(0.68);
-    if (magId === 'extended') mag.scale.y = 1.28;
+    if (isPistol && magId === 'drum') mag.scale.setScalar(0.68);
+    if (family === 'p90' && magId === 'drum') mag.scale.set(1.18, 1.15, 1.0);
+    else if (family === 'lmg' && magAssetId === 'att_mag_ar_drum') mag.scale.setScalar(1.08);
+    else if (magId === 'extended' && magAssetId !== 'att_mag_pistol_ext' && family !== 'p90') mag.scale.y = 1.24;
     applyGunsmithSlots(mag, mats, cfg.reticleColor);
     if (magId === 'fast' || magId === 'incendiary' || magId === 'fmj') {
       const bandCol = magId === 'fast' ? '#eab308' : magId === 'incendiary' ? '#f97316' : '#38bdf8';
-      addBox(mag, isP320 ? 0.028 : 0.034, 0.018, isP320 ? 0.042 : 0.056, new THREE.MeshBasicMaterial({ color: bandCol }), 0, -0.105, isP320 ? 0.025 : -0.011, isP320 ? -0.26 : 0.10);
+      const bandY = family === 'p90' ? 0.032 : (isPistol ? -0.105 : -0.10);
+      const bandZ = family === 'p90' ? 0.0 : (isPistol ? 0.025 : -0.011);
+      addBox(
+        mag,
+        isPistol ? 0.028 : family === 'lmg' ? 0.095 : 0.036,
+        0.016,
+        isPistol ? 0.042 : family === 'p90' ? 0.048 : 0.056,
+        new THREE.MeshBasicMaterial({ color: bandCol }),
+        0,
+        bandY,
+        bandZ,
+        isPistol ? -0.26 : family === 'p90' ? 0 : 0.10
+      );
     }
     sockMag.add(mag);
+    attachmentAssetIds.push(magAssetId);
     animMag = stampRestPose(mag);
   }
 
-  // Stock attachment (M4A1 only; P320 is pistol)
+  // Family-adapted Stock attachment
   const sockStock = chassis.getObjectByName('socket_stock');
-  if (!isP320 && sockStock && stockId !== 'no_stock') {
-    const stockAssetMap = {
-      skeleton: 'att_stock_skeleton',
-      heavy_precision: 'att_stock_heavy',
-    };
-    const stId = stockAssetMap[stockId] || 'att_stock_tactical';
-    if (assetManager.has(stId)) {
-      const stk = assetManager.cloneModel(stId);
-      applyGunsmithSlots(stk, mats, cfg.reticleColor);
-      sockStock.add(stk);
-    }
+  const stId = resolveStockAssetId(family, bp, stockId);
+  if (sockStock && stId && assetManager.has(stId)) {
+    const stk = assetManager.cloneModel(stId);
+    applyGunsmithSlots(stk, mats, cfg.reticleColor);
+    sockStock.add(stk);
+    attachmentAssetIds.push(stId);
   }
 
   // Charm attachment (animated with Pendulum2D)
@@ -298,25 +546,94 @@ function buildModularGlbWeapon(weaponDef, cfg, mats, options) {
 
   const animSlide = stampRestPose(chassis.getObjectByName('part_slide'));
   const animBolt = stampRestPose(chassis.getObjectByName('part_bolt'));
+  const animPump = stampRestPose(chassis.getObjectByName('part_pump'));
+  const animCylinder = stampRestPose(chassis.getObjectByName('part_cylinder'));
+  const animTopCover = stampRestPose(chassis.getObjectByName('part_topcover'));
+  const animBarrelBreak = stampRestPose(breakGroup);
+
+  const resolvedGripLeft = toRootPoint(root, gripLeftNode, new THREE.Vector3(isPistol ? -0.016 : -0.014, isPistol ? -0.094 : -0.028, isPistol ? 0.056 : -0.27));
+  if (spec.localBreakBarrel && barrelScale < 0.7) {
+    resolvedGripLeft.z = Math.max(resolvedGripLeft.z, -0.165);
+  }
 
   root.updateMatrixWorld(true);
   root.userData = {
     isModularGlb: true,
     weaponId: weaponDef.id,
-    muzzlePoint: toRootPoint(root, muzzleNode, new THREE.Vector3(0, isP320 ? 0.022 : 0.015, isP320 ? -0.2 : -0.58)),
-    opticEyePoint: toRootPoint(root, eyeNode, new THREE.Vector3(0, isP320 ? 0.052 : 0.075, isP320 ? 0.12 : 0.16)),
+    weaponFamily: family,
+    chassisAssetId: chassisId,
+    attachmentAssetIds,
+    isTwoHandedMelee: false,
+    muzzlePoint: toRootPoint(root, muzzleNode, new THREE.Vector3(0, isPistol ? 0.024 : 0.015, isPistol ? -0.2 : -0.58)),
+    opticEyePoint: toRootPoint(root, eyeNode, new THREE.Vector3(0, isPistol ? 0.054 : 0.075, isPistol ? 0.12 : 0.16)),
     ejectionPort: toRootPoint(root, chassis.getObjectByName('eject_point'), new THREE.Vector3(0.036, 0.018, -0.01)),
-    gripLeft: toRootPoint(root, gripLeftNode, new THREE.Vector3(isP320 ? -0.016 : -0.014, isP320 ? -0.094 : -0.028, isP320 ? 0.056 : -0.27)),
-    gripRight: toRootPoint(root, chassis.getObjectByName('grip_right'), new THREE.Vector3(isP320 ? 0.008 : 0, isP320 ? -0.082 : -0.066, isP320 ? 0.068 : 0.105)),
+    gripLeft: resolvedGripLeft,
+    gripRight: toRootPoint(root, chassis.getObjectByName('grip_right'), new THREE.Vector3(isPistol ? 0.008 : 0, isPistol ? -0.082 : -0.064, isPistol ? 0.068 : 0.105)),
     laserOrigin: laserNode ? toRootPoint(root, laserNode, new THREE.Vector3()) : null,
     laserBeam,
     flashlightSpot: flashlightNode ? toRootPoint(root, flashlightNode, new THREE.Vector3()) : null,
-    animParts: { slide: animSlide, mag: animMag, bolt: animBolt, charm: animCharm },
+    animParts: {
+      slide: animSlide,
+      mag: animMag,
+      bolt: animBolt,
+      pump: animPump,
+      cylinder: animCylinder,
+      topCover: animTopCover,
+      barrelBreak: animBarrelBreak,
+      charm: animCharm,
+    },
   };
   return root;
 }
 
-function buildMeleeModel(weaponDef, cfg, mats) {
+function buildModularGlbMelee(weaponDef, cfg, mats) {
+  const assetId = `melee_${weaponDef.id}`;
+  const chassis = assetManager.cloneModel(assetId);
+  if (!chassis) return null;
+  const root = new THREE.Group();
+  root.name = `ModularMelee_${weaponDef.id}`;
+  root.add(chassis);
+  applyGunsmithSlots(chassis, mats, cfg.reticleColor);
+
+  let animCharm = null;
+  const sockCharm = chassis.getObjectByName('socket_charm');
+  if (sockCharm && cfg.charm && cfg.charm !== 'none') {
+    animCharm = buildCharm(cfg.charm);
+    sockCharm.add(animCharm);
+    stampRestPose(animCharm);
+  }
+
+  const shape = weaponDef.blueprint?.shape || 'knife';
+  const isTwoHandedMelee = shape === 'katana';
+  root.updateMatrixWorld(true);
+  root.userData = {
+    isModularGlb: true,
+    weaponId: weaponDef.id,
+    weaponFamily: 'melee',
+    chassisAssetId: assetId,
+    attachmentAssetIds: [],
+    isTwoHandedMelee,
+    muzzlePoint: toRootPoint(root, chassis.getObjectByName('muzzle_point'), new THREE.Vector3(0, 0.02, -0.32)),
+    opticEyePoint: toRootPoint(root, chassis.getObjectByName('eye_point'), new THREE.Vector3(0, 0.08, 0.1)),
+    ejectionPort: toRootPoint(root, chassis.getObjectByName('eject_point'), new THREE.Vector3(0.02, 0.02, 0)),
+    gripLeft: toRootPoint(root, chassis.getObjectByName('grip_left'), isTwoHandedMelee ? new THREE.Vector3(0, -0.028, 0.28) : new THREE.Vector3(-0.32, -0.36, -0.06)),
+    gripRight: toRootPoint(root, chassis.getObjectByName('grip_right'), new THREE.Vector3(0, -0.015, 0.12)),
+    laserOrigin: null,
+    laserBeam: null,
+    flashlightSpot: null,
+    animParts: {
+      slide: null, mag: null, bolt: null, pump: null, cylinder: null, topCover: null, barrelBreak: null, charm: animCharm,
+    },
+  };
+  return root;
+}
+
+function buildMeleeModel(weaponDef, cfg, mats, options = {}) {
+  if (!options.forceProcedural && assetManager.has(`melee_${weaponDef.id}`)) {
+    const mod = buildModularGlbMelee(weaponDef, cfg, mats);
+    if (mod) return mod;
+  }
+
   const root = new THREE.Group();
   const shape = weaponDef.blueprint?.shape || 'knife';
   const matBlade = mats.receiver;
@@ -377,6 +694,11 @@ function buildMeleeModel(weaponDef, cfg, mats) {
     : new THREE.Vector3(-0.32, -0.36, -0.06);
 
   root.userData = {
+    isModularGlb: false,
+    weaponId: weaponDef.id,
+    weaponFamily: 'melee',
+    chassisAssetId: null,
+    attachmentAssetIds: [],
     muzzlePoint: new THREE.Vector3(0, 0.02, -0.32),
     opticEyePoint: new THREE.Vector3(0, 0.08, 0.1),
     ejectionPort: new THREE.Vector3(0.02, 0.02, 0),
@@ -386,7 +708,9 @@ function buildMeleeModel(weaponDef, cfg, mats) {
     laserOrigin: null,
     laserBeam: null,
     flashlightSpot: null,
-    animParts: { slide: null, mag: null, bolt: null, charm: animCharm },
+    animParts: {
+      slide: null, mag: null, bolt: null, pump: null, cylinder: null, topCover: null, barrelBreak: null, charm: animCharm,
+    },
   };
   return root;
 }
@@ -482,12 +806,13 @@ export function buildWeaponModel(weaponDef, customConfig = null, options = {}) {
   };
 
   if (weaponDef.slot === 'melee') {
-    return buildMeleeModel(weaponDef, cfg, mats);
+    return buildMeleeModel(weaponDef, cfg, mats, options);
   }
 
-  // Vertical Slice modular GLB path for M4A1 and P320
-  if (!options.forceProcedural && (weaponDef.id === 'm4a1' || weaponDef.id === 'p320') && assetManager.has(`weapon_${weaponDef.id}`)) {
-    const modular = buildModularGlbWeapon(weaponDef, cfg, mats, options);
+  // Stage 3 modular GLB path for all 44 firearms across 15 family chassis
+  const spec = resolveWeaponChassis(weaponDef);
+  if (!options.forceProcedural && spec?.assetId && assetManager.has(spec.assetId)) {
+    const modular = buildModularGlbWeapon(weaponDef, cfg, mats, options, spec);
     if (modular) return modular;
   }
 
@@ -725,6 +1050,11 @@ export function buildWeaponModel(weaponDef, customConfig = null, options = {}) {
 
   root.userData = {
     isModularGlb: false,
+    weaponId: weaponDef.id,
+    weaponFamily: spec?.family || shape,
+    chassisAssetId: null,
+    attachmentAssetIds: [],
+    isTwoHandedMelee: false,
     muzzlePoint: new THREE.Vector3(0, barrelY, muzzleEndZ),
     opticEyePoint: new THREE.Vector3(0, opticEyeY, opticMountZ),
     ejectionPort: new THREE.Vector3(recW / 2 + 0.01, 0.016, -0.01),
@@ -733,7 +1063,9 @@ export function buildWeaponModel(weaponDef, customConfig = null, options = {}) {
     laserOrigin,
     laserBeam,
     flashlightSpot,
-    animParts: { slide: animSlide, mag: animMag, bolt: animBolt, charm: animCharm },
+    animParts: {
+      slide: animSlide, mag: animMag, bolt: animBolt, pump: null, cylinder: null, topCover: null, barrelBreak: null, charm: animCharm,
+    },
   };
   return root;
 }

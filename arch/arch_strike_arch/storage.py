@@ -32,9 +32,20 @@ def ensure_runtime_dirs() -> tuple[Path, Path]:
 
 
 PROTECTED_INSTALL_ENTRIES = {"app", "arch_strike_arch"}
+SAVE_FILENAME = "save_v1.json"
+
+
+def get_save_file() -> Path:
+    return get_data_dir() / SAVE_FILENAME
 
 
 def reset_saved_data() -> None:
+    save_file = get_save_file()
+    if save_file.exists():
+        try:
+            save_file.unlink()
+        except OSError:
+            pass
     webkit_data_dir = get_webkit_data_dir()
     if webkit_data_dir.exists():
         shutil.rmtree(webkit_data_dir, ignore_errors=True)

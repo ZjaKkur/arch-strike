@@ -14,7 +14,7 @@ const SLOT_FOCUS = {
   underbarrel: { dist: 0.78, target: new THREE.Vector3(0, -0.07, -0.25), yaw: 1.35, pitch: -0.08 },
   laser: { dist: 0.75, target: new THREE.Vector3(0.06, 0.01, -0.28), yaw: 0.85, pitch: 0.12 },
   magazine: { dist: 0.78, target: new THREE.Vector3(0, -0.1, -0.06), yaw: 1.32, pitch: -0.04 },
-  stock: { dist: 0.88, target: new THREE.Vector3(0, -0.02, 0.3), yaw: 1.2, pitch: 0.12 },
+  stock: { dist: 1.32, target: new THREE.Vector3(0, -0.01, 0.24), yaw: 1.2, pitch: 0.12 },
 };
 
 function createContactShadowTexture() {
@@ -286,8 +286,8 @@ export class ArmoryScene {
       textureQuality: s.textureQuality || 512,
       anisotropy: Math.min(s.anisotropy || 1, this.hw.maxAnisotropy || 1),
     });
-    // Slightly scale up pistols & melee for dramatic Gunsmith view
-    const scale = weaponDef.slot === 'secondary' ? 1.55 : weaponDef.slot === 'melee' ? 1.45 : 1.05;
+    // Slightly scale up pistols & melee for dramatic Gunsmith view (keep long katana nicely framed)
+    const scale = weaponDef.slot === 'secondary' ? 1.55 : weaponDef.slot === 'melee' ? (weaponDef.id === 'katana' ? 1.08 : 1.45) : 1.05;
     this.currentModel.scale.setScalar(scale);
     // Center around origin excluding long laser beam mesh
     const laserBeam = this.currentModel.userData?.laserBeam;

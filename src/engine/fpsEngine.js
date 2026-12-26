@@ -13,7 +13,7 @@ import { buildMap } from '../maps/mapBuilder.js';
 import { buildWeaponModel } from '../weapons/weaponBuilder.js';
 import { WEAPON_BY_ID, MELEE_BY_ID, EQUIPMENT_BY_ID, WEAPON_CATALOG } from '../weapons/weaponCatalog.js';
 import { computeWeaponStats } from '../weapons/attachmentCatalog.js';
-import { getWeaponConfig, getActiveLoadout, getState, addReward } from '../state/gameState.js';
+import { getWeaponConfig, getActiveLoadout, getState, addReward, getWeaponDisplayInfo } from '../state/gameState.js';
 import { PlayerController } from './playerController.js';
 import { CombatSystem } from './combatSystem.js';
 import { BotEntity, pickZombieTypeForWave } from './botAI.js';
@@ -25,7 +25,7 @@ import { PerfMonitor } from './perfMonitor.js';
 import { setupWorldLighting } from './lightingRig.js';
 import { FxPool } from './fxPool.js';
 import { assetManager } from '../assets/assetManager.js';
-import { Spring1D, Spring3D, Pendulum2D, solveTwoBoneIK } from '../utils/motion.js';
+import { Spring1D, Spring3D, Pendulum2D, solveTwoBoneIK, getWeaponMotionProfile } from '../utils/motion.js';
 
 function createMuzzleFlashGeometry() {
   const parts = [];
@@ -150,6 +150,9 @@ export class FpsEngine {
     this.inspectDuration = 2.6;
     this.drawTimer = 0;
     this.drawDuration = 0.28;
+    this.pumpCycleTimer = 0;
+    this.boltCycleTimer = 0;
+    this.cylinderAngle = 0;
     this.sprintPoseBlend = 0;
     this.sprintFireSuppressTimer = 0;
     this.isAds = false;
@@ -309,6 +312,9 @@ export class FpsEngine {
     this.prevPitch = this.player.pitch;
     this.sprintPoseBlend = 0;
     this.sprintFireSuppressTimer = 0;
+    this.pumpCycleTimer = 0;
+    this.boltCycleTimer = 0;
+    this.cylinderAngle = 0;
     this.swayPos.reset();
     this.swayRot.reset();
     this.recoilSpring.reset();
@@ -528,10 +534,16 @@ export class FpsEngine {
 
   equipSlot(idx, silent = false) {
     if (idx < 0 || idx >= this.slots.length) return;
+    const nextEntry = this.slots[idx];
+    const nextProf = getWeaponMotionProfile(nextEntry.def);
     this.activeSlotIdx = idx;
     this.reloading = false;
     this.inspectTimer = 0;
+    this.drawDuration = nextProf.drawDuration;
     this.drawTimer = this.drawDuration;
+    this.pumpCycleTimer = 0;
+    this.boltCycleTimer = 0;
+    this.cylinderAngle = 0;
     this.sprintPoseBlend = 0;
     this.sprintFireSuppressTimer = 0;
     this.isAds = false;
@@ -833,7 +845,8 @@ export class FpsEngine {
       w.mag = papMag;
       w.reserve = papRes;
       this.equipSlot(this.activeSlotIdx);
-      this.notify(`¡${w.def.name} mejorada con PACK-A-PUNCH!`);
+      const papName = getWeaponDisplayInfo(w.def, w.config).inline;
+      this.notify(`¡${papName} mejorada con PACK-A-PUNCH!`);
     } else if (st.type === 'ammo') {
       for (const sl of this.slots) {
         if (sl.slot !== 'melee') {
@@ -885,7 +898,7 @@ export class FpsEngine {
         direction: dir,
         meleeDef: w.def,
         bots: this.bots,
-        onHitBot: (bot, dmg, head, wName) => this.handleHitBot(bot, dmg, head, wName, true),
+        onHitBot: (bot, dmg, head) => this.handleHitBot(bot, dmg, head, getWeaponDisplayInfo(w.def, w.config).inline, true),
       });
       return;
     }
@@ -903,20 +916,31 @@ export class FpsEngine {
     if (w.stats.burst && this.burstRemaining <= 0) {
       this.burstRemaining = w.stats.burst - 1;
     }
-    const isPistol = w.def.category === 'pistol';
+    const prof = getWeaponMotionProfile(w.def);
+    const shape = w.def.blueprint?.shape || '';
+    const isPistol = prof.id === 'pistol' || prof.id === 'revolver';
+    if (w.def.id === 'r870' || w.def.id === 'spas12') {
+      this.pumpCycleTimer = 0.38;
+    } else if (w.def.id === 'r700' || w.def.id === 'awp' || w.def.id === 'intervention') {
+      this.boltCycleTimer = 0.55;
+    } else if (shape === 'revolver') {
+      this.cylinderAngle += Math.PI / 3;
+    }
+
     const bipodMult = w.stats.hasBipod && this.player.crouching ? 0.55 : 1.0;
     const adsRecoilMult = this.isAds ? 0.65 : 1.0;
     this.recoilPitch = Math.min(0.38, this.recoilPitch + (w.stats.recoil * 0.00048) * adsRecoilMult * bipodMult);
-    this.recoilKickZ = Math.min(0.11, this.recoilKickZ + (isPistol ? 0.042 : 0.052) * bipodMult);
+    this.recoilKickZ = Math.min(0.125, this.recoilKickZ + prof.recoilKickZ * bipodMult);
 
-    // 3-axis spring recoil impulse differentiated between P320/pistol and M4A1/rifle
+    // 3-axis spring recoil impulse differentiated by weapon category motion profile
     const recScale = Math.max(0.55, Math.min(1.6, (w.stats.recoil || 35) / 40)) * bipodMult * (this.isAds ? 0.6 : 1.0);
+    const [impX, impY, impZ] = prof.recoilImpulse;
     this.recoilSpring.impulse(
-      (Math.random() - 0.5) * (isPistol ? 0.28 : 0.18) * recScale,
-      (isPistol ? 0.36 : 0.16) * recScale,
-      (isPistol ? 0.95 : 1.25) * recScale
+      (Math.random() - 0.5) * impX * recScale,
+      impY * recScale,
+      impZ * recScale
     );
-    this.recoilRotSpring.impulse((isPistol ? 2.4 : 1.35) * recScale);
+    this.recoilRotSpring.impulse(prof.recoilRot * recScale);
     this.charmPendulum.impulse((Math.random() - 0.5) * 4.5, 4.2);
 
     if (!w.stats.isSuppressed) this.muzzleFlashTimer = 0.045;
@@ -933,7 +957,7 @@ export class FpsEngine {
       sc.wUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
       sc.wFwd.copy(dir);
       const ep = this.vmWeaponMesh.userData.ejectionPort;
-      if (ep) {
+      if (ep && shape !== 'revolver' && shape !== 'double_barrel') {
         sc.wPos.copy(this.vmGroup.position).add(ep);
         sc.tmpV.copy(this.camera.position)
           .addScaledVector(sc.wRight, sc.wPos.x)
@@ -943,6 +967,7 @@ export class FpsEngine {
       }
     }
 
+    const displayWeaponName = getWeaponDisplayInfo(w.def, w.config).inline;
     this.combat.fireWeapon({
       origin: this.camera.position,
       direction: dir,
@@ -953,7 +978,7 @@ export class FpsEngine {
       isAds: this.isAds,
       moving: this.player.speed > 2.5,
       crouching: this.player.crouching,
-      onHitBot: (bot, dmg, head, wName) => this.handleHitBot(bot, dmg, head, wName, true),
+      onHitBot: (bot, dmg, head) => this.handleHitBot(bot, dmg, head, displayWeaponName, true),
     });
 
     if (w.mag <= 0 && w.reserve > 0) this.tryReload();
@@ -1321,6 +1346,8 @@ export class FpsEngine {
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
     this.meleeSwingTimer = Math.max(0, this.meleeSwingTimer - dt);
+    this.pumpCycleTimer = Math.max(0, this.pumpCycleTimer - dt);
+    this.boltCycleTimer = Math.max(0, this.boltCycleTimer - dt);
     this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
     if (this.hitmarkerTimer <= 0) this.hitmarkerKill = false;
     this.bannerTimer = Math.max(0, this.bannerTimer - dt);
@@ -1556,11 +1583,19 @@ export class FpsEngine {
     this.vmWeaponMesh.visible = !isHiddenForScope;
     if (this.vmArms) this.vmArms.group.visible = !isHiddenForScope;
 
-    const isPistol = w?.slot === 'secondary' || w?.def?.category === 'pistol';
+    const prof = getWeaponMotionProfile(w?.def);
+    const family = this.vmWeaponMesh.userData.weaponFamily || prof.id;
+    const shape = w?.def?.blueprint?.shape || '';
+    const isPistol = prof.id === 'pistol' || prof.id === 'revolver';
+    const isRevolver = prof.id === 'revolver';
+    const isDoubleBarrel = shape === 'double_barrel';
+    const isP90 = family === 'p90';
+    const isLmg = prof.id === 'lmg';
     const isMelee = w?.slot === 'melee';
+    const isTwoHandedMelee = Boolean(this.vmWeaponMesh.userData.isTwoHandedMelee);
     const damp = 1 - this.adsBlend * 0.94;
 
-    // 1) Mouse-look sway & pendulum feed
+    // 1) Mouse-look sway & pendulum feed (weighted by weapon category)
     let dYaw = this.player.yaw - this.prevYaw;
     while (dYaw > Math.PI) dYaw -= Math.PI * 2;
     while (dYaw < -Math.PI) dYaw += Math.PI * 2;
@@ -1568,15 +1603,16 @@ export class FpsEngine {
     this.prevYaw = this.player.yaw;
     this.prevPitch = this.player.pitch;
 
+    const sw = prof.swayScale;
     this.swayPos.setTarget(
-      Math.max(-0.045, Math.min(0.045, dYaw * 0.85)) * damp,
-      Math.max(-0.035, Math.min(0.035, -dPitch * 0.75)) * damp,
+      Math.max(-0.045, Math.min(0.045, dYaw * 0.85 * sw)) * damp,
+      Math.max(-0.035, Math.min(0.035, -dPitch * 0.75 * sw)) * damp,
       0
     );
     this.swayRot.setTarget(
-      Math.max(-0.14, Math.min(0.14, -dPitch * 1.6)) * damp,
-      Math.max(-0.18, Math.min(0.18, dYaw * 2.1)) * damp,
-      Math.max(-0.16, Math.min(0.16, dYaw * 1.4 - this.player.strafeAmount * 0.04)) * damp
+      Math.max(-0.14, Math.min(0.14, -dPitch * 1.6 * sw)) * damp,
+      Math.max(-0.18, Math.min(0.18, dYaw * 2.1 * sw)) * damp,
+      Math.max(-0.16, Math.min(0.16, dYaw * 1.4 * sw - this.player.strafeAmount * 0.04)) * damp
     );
     this.swayPos.update(dt);
     this.swayRot.update(dt);
@@ -1600,73 +1636,161 @@ export class FpsEngine {
 
     this.bobTime += dt * (this.player.grounded && this.player.speed > 1.2 ? (this.player.sprinting && sprintTarget > 0.5 ? 12.5 : 8.5) : 1.8);
     const movingAmt = this.player.grounded ? Math.min(1, this.player.speed / 8.5) : 0;
-    const idleBreathY = Math.sin(this.bobTime * 0.9) * (isPistol ? 0.0022 : 0.0034) * damp;
-    const bobAmp = isPistol ? 0.008 : 0.013;
+    const idleBreathY = Math.sin(this.bobTime * 0.9) * prof.breathAmp * damp;
+    const bobAmp = prof.bobAmp;
     const bobX = Math.cos(this.bobTime * 0.5) * bobAmp * movingAmt * damp;
     const bobY = Math.abs(Math.sin(this.bobTime)) * bobAmp * 0.85 * movingAmt * damp;
 
     // 3) Hip, ADS, Sprint, Draw, Reload, and Inspect offsets
-    const hipX = isMelee ? 0.24 : isPistol ? 0.17 : 0.22;
-    const hipY = isMelee ? -0.22 : isPistol ? -0.18 : -0.21;
-    const hipZ = isPistol ? -0.40 : -0.50;
+    const [hipX, hipY, hipZ] = prof.hipPos;
     const eye = this.vmWeaponMesh.userData.opticEyePoint || sc.tmpV.set(0, 0.08, 0);
     const adsX = -eye.x;
     const adsY = -eye.y + 0.002;
-    const adsZ = isPistol ? -0.31 : -0.34;
+    const adsZ = prof.adsZ;
 
-    const spX = sprintT * (isPistol ? -0.05 : -0.075);
-    const spY = sprintT * (isPistol ? -0.065 : -0.045);
-    const spZ = sprintT * (isPistol ? 0.03 : 0.04);
-    const spRx = sprintT * (isPistol ? -0.42 : -0.22);
-    const spRy = sprintT * (isPistol ? 0.24 : 0.58);
-    const spRz = sprintT * (isPistol ? -0.18 : -0.28);
+    const spX = sprintT * prof.sprintOffset[0];
+    const spY = sprintT * prof.sprintOffset[1];
+    const spZ = sprintT * prof.sprintOffset[2];
+    const spRx = sprintT * prof.sprintRot[0];
+    const spRy = sprintT * prof.sprintRot[1];
+    const spRz = sprintT * prof.sprintRot[2];
 
     const drawP = this.drawTimer / Math.max(0.01, this.drawDuration);
     const drawDamp = 1 - this.adsBlend;
     const drawDropY = -drawP * drawP * 0.24 * drawDamp;
     const drawRotX = -drawP * drawP * 0.58 * drawDamp;
 
-    // Multi-phase reload pose & animated subparts (mag + bolt/slide)
+    // Multi-phase reload pose & animated subparts by weapon family
     const animParts = this.vmWeaponMesh.userData.animParts || {};
     let relX = 0, relY = 0, relZ = 0, relRx = 0, relRy = 0, relRz = 0;
     let reloadPhase = 0;
+    let pumpOffsetZ = 0;
+
     if (this.reloading) {
       reloadPhase = Math.max(0, Math.min(1, 1 - this.reloadTimer / Math.max(0.05, this.reloadDuration)));
       const tilt = Math.sin(Math.min(1, reloadPhase / 0.18) * Math.PI * 0.5)
         * Math.sin(Math.min(1, (1 - reloadPhase) / 0.18) * Math.PI * 0.5);
-      relX = -0.04 * tilt;
-      relY = -0.065 * tilt;
-      relZ = 0.035 * tilt;
-      relRx = (isPistol ? 0.34 : 0.26) * tilt;
-      relRy = (isPistol ? -0.22 : -0.32) * tilt;
-      relRz = (isPistol ? -0.36 : 0.42) * tilt;
+      const rt = prof.reloadTilt;
+      relX = rt[0] * tilt;
+      relY = rt[1] * tilt;
+      relZ = rt[2] * tilt;
+      relRx = rt[3] * tilt;
+      relRy = rt[4] * tilt;
+      relRz = rt[5] * tilt;
 
-      if (animParts.mag?.userData?.restPos) {
+      if (isRevolver && animParts.cylinder?.userData?.restPos) {
+        const rp = animParts.cylinder.userData.restPos;
+        let swing = 0;
+        if (reloadPhase < 0.22) swing = reloadPhase / 0.22;
+        else if (reloadPhase < 0.78) swing = 1.0;
+        else swing = 1.0 - (reloadPhase - 0.78) / 0.22;
+        animParts.cylinder.position.set(rp.x - swing * 0.036, rp.y - swing * 0.012, rp.z);
+        animParts.cylinder.rotation.z = this.cylinderAngle + reloadPhase * Math.PI * 3.5;
+      } else if (isDoubleBarrel && animParts.barrelBreak?.userData?.restQuat) {
+        let open = 0;
+        if (reloadPhase < 0.22) open = reloadPhase / 0.22;
+        else if (reloadPhase < 0.74) open = 1.0;
+        else open = 1.0 - (reloadPhase - 0.74) / 0.26;
+        animParts.barrelBreak.rotation.x = -0.58 * open;
+        relRx += 0.20 * open;
+      } else if (isP90 && animParts.mag?.userData?.restPos) {
         const rp = animParts.mag.userData.restPos;
-        let drop = 0;
-        if (reloadPhase < 0.28) drop = reloadPhase / 0.28;
-        else if (reloadPhase < 0.60) drop = 1.0;
-        else if (reloadPhase < 0.80) drop = 1.0 - (reloadPhase - 0.60) / 0.20;
-        animParts.mag.position.set(rp.x, rp.y - drop * (isPistol ? 0.22 : 0.26), rp.z + drop * (isPistol ? 0.06 : 0.02));
-      }
-      if (reloadPhase >= 0.80) {
-        const rack = Math.sin(((reloadPhase - 0.80) / 0.20) * Math.PI);
-        if (animParts.bolt?.userData?.restPos) {
-          const bp = animParts.bolt.userData.restPos;
-          animParts.bolt.position.set(bp.x, bp.y, bp.z + rack * 0.075);
+        let lift = 0;
+        if (reloadPhase < 0.28) lift = reloadPhase / 0.28;
+        else if (reloadPhase < 0.62) lift = 1.0;
+        else if (reloadPhase < 0.84) lift = 1.0 - (reloadPhase - 0.62) / 0.22;
+        animParts.mag.position.set(rp.x - lift * 0.02, rp.y + lift * 0.14, rp.z + lift * 0.08);
+        animParts.mag.rotation.x = lift * 0.35;
+      } else if (isLmg) {
+        let lidOpen = 0;
+        if (reloadPhase < 0.18) lidOpen = reloadPhase / 0.18;
+        else if (reloadPhase < 0.78) lidOpen = 1.0;
+        else if (reloadPhase < 0.90) lidOpen = 1.0 - (reloadPhase - 0.78) / 0.12;
+        if (animParts.topCover?.userData?.restQuat) {
+          animParts.topCover.rotation.x = 1.15 * lidOpen;
         }
-        if (animParts.slide?.userData?.restPos) {
-          const sp = animParts.slide.userData.restPos;
-          animParts.slide.position.set(sp.x, sp.y, sp.z + rack * 0.042);
+        if (animParts.mag?.userData?.restPos) {
+          const rp = animParts.mag.userData.restPos;
+          let drop = 0;
+          if (reloadPhase >= 0.20 && reloadPhase < 0.38) drop = (reloadPhase - 0.20) / 0.18;
+          else if (reloadPhase >= 0.38 && reloadPhase < 0.58) drop = 1.0;
+          else if (reloadPhase >= 0.58 && reloadPhase < 0.74) drop = 1.0 - (reloadPhase - 0.58) / 0.16;
+          animParts.mag.position.set(rp.x, rp.y - drop * 0.28, rp.z + drop * 0.02);
+        }
+        if (reloadPhase >= 0.86 && animParts.bolt?.userData?.restPos) {
+          const rack = Math.sin(((reloadPhase - 0.86) / 0.14) * Math.PI);
+          const bp = animParts.bolt.userData.restPos;
+          animParts.bolt.position.set(bp.x, bp.y, bp.z + rack * 0.08);
+        }
+      } else if (animParts.pump && !animParts.mag) {
+        // Tube-fed pump shotgun reload: side-tilt shell feed + final pump rack
+        relRz = 0.36 * tilt;
+        if (reloadPhase >= 0.78 && animParts.pump.userData?.restPos) {
+          const rack = Math.sin(((reloadPhase - 0.78) / 0.22) * Math.PI);
+          const pp = animParts.pump.userData.restPos;
+          pumpOffsetZ = rack * 0.095;
+          animParts.pump.position.set(pp.x, pp.y, pp.z + pumpOffsetZ);
+        }
+      } else {
+        if (animParts.mag?.userData?.restPos) {
+          const rp = animParts.mag.userData.restPos;
+          let drop = 0;
+          if (reloadPhase < 0.28) drop = reloadPhase / 0.28;
+          else if (reloadPhase < 0.60) drop = 1.0;
+          else if (reloadPhase < 0.80) drop = 1.0 - (reloadPhase - 0.60) / 0.20;
+          animParts.mag.position.set(rp.x, rp.y - drop * (isPistol ? 0.22 : 0.26), rp.z + drop * (isPistol ? 0.06 : 0.02));
+        }
+        if (reloadPhase >= 0.80) {
+          const rack = Math.sin(((reloadPhase - 0.80) / 0.20) * Math.PI);
+          if (animParts.bolt?.userData?.restPos) {
+            const bp = animParts.bolt.userData.restPos;
+            animParts.bolt.position.set(bp.x, bp.y, bp.z + rack * 0.075);
+          }
+          if (animParts.slide?.userData?.restPos) {
+            const sp = animParts.slide.userData.restPos;
+            animParts.slide.position.set(sp.x, sp.y, sp.z + rack * 0.042);
+          }
         }
       }
     } else {
+      // Reset reloadable subparts & apply live firing cycle animations
       if (animParts.mag?.userData?.restPos) {
         animParts.mag.position.copy(animParts.mag.userData.restPos);
+        if (animParts.mag.userData.restQuat) animParts.mag.quaternion.copy(animParts.mag.userData.restQuat);
+      }
+      if (animParts.topCover?.userData?.restQuat) {
+        animParts.topCover.quaternion.copy(animParts.topCover.userData.restQuat);
+      }
+      if (animParts.barrelBreak?.userData?.restQuat) {
+        animParts.barrelBreak.quaternion.copy(animParts.barrelBreak.userData.restQuat);
+      }
+      if (animParts.cylinder?.userData?.restPos) {
+        animParts.cylinder.position.copy(animParts.cylinder.userData.restPos);
+        const inspectSpin = (this.inspectTimer > 0 && isRevolver)
+          ? Math.sin((1 - this.inspectTimer / Math.max(0.1, this.inspectDuration)) * Math.PI * 2) * 1.4
+          : 0;
+        animParts.cylinder.rotation.z = this.cylinderAngle + inspectSpin;
+      }
+      if (animParts.pump?.userData?.restPos) {
+        const pp = animParts.pump.userData.restPos;
+        if (this.pumpCycleTimer > 0) {
+          const p = 1 - this.pumpCycleTimer / 0.38;
+          pumpOffsetZ = Math.sin(p * Math.PI) * 0.085;
+        }
+        animParts.pump.position.set(pp.x, pp.y, pp.z + pumpOffsetZ);
       }
       if (animParts.bolt?.userData?.restPos) {
         const bp = animParts.bolt.userData.restPos;
-        animParts.bolt.position.set(bp.x, bp.y, bp.z + this.recoilKickZ * 0.45);
+        if (this.boltCycleTimer > 0) {
+          const b = 1 - this.boltCycleTimer / 0.55;
+          const lift = Math.sin(Math.min(1, b / 0.25) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - b) / 0.25) * Math.PI * 0.5);
+          const rack = Math.sin(Math.max(0, Math.min(1, (b - 0.15) / 0.7)) * Math.PI);
+          animParts.bolt.position.set(bp.x, bp.y, bp.z + rack * 0.072);
+          animParts.bolt.rotation.z = lift * 0.35;
+        } else {
+          animParts.bolt.position.set(bp.x, bp.y, bp.z + this.recoilKickZ * 0.45);
+          if (animParts.bolt.userData.restQuat) animParts.bolt.quaternion.copy(animParts.bolt.userData.restQuat);
+        }
       }
       if (animParts.slide?.userData?.restPos) {
         const sp = animParts.slide.userData.restPos;
@@ -1674,12 +1798,54 @@ export class FpsEngine {
       }
     }
 
-    // Weapon Inspection choreography (KeyI)
+    // Differentiated Weapon Inspection choreography (KeyI)
     let insX = 0, insY = 0, insZ = 0, insRx = 0, insRy = 0, insRz = 0;
     if (this.inspectTimer > 0) {
       const p = 1 - this.inspectTimer / Math.max(0.1, this.inspectDuration);
       const env = Math.sin(Math.min(1, p * 5) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - p) * 5) * Math.PI * 0.5);
-      if (p < 0.52) {
+      const style = prof.inspectStyle;
+      if (style === 'melee') {
+        if (isTwoHandedMelee) {
+          // Katana horizontal blade showcase across chest
+          insX = -0.14 * env;
+          insY = 0.10 * env;
+          insZ = 0.06 * env;
+          insRx = 0.18 * env;
+          insRy = 1.25 * env;
+          insRz = -0.82 * env + Math.sin(p * Math.PI * 2) * 0.14 * env;
+        } else {
+          // 1H knife / karambit flourish spin
+          insX = -0.10 * env;
+          insY = 0.09 * env;
+          insZ = 0.07 * env;
+          insRx = -0.20 * env;
+          insRy = Math.sin(p * Math.PI * 2) * 1.15 * env;
+          insRz = 0.78 * Math.sin(p * Math.PI) * env;
+        }
+      } else if (style === 'pistol' || style === 'revolver') {
+        insX = -0.075 * env;
+        insY = 0.055 * env;
+        insZ = 0.09 * env;
+        if (p < 0.5) {
+          const sub = Math.sin((p / 0.5) * Math.PI);
+          insRx = 0.22 * sub * env;
+          insRy = 0.88 * sub * env;
+          insRz = -0.58 * env;
+        } else {
+          const sub = Math.sin(((p - 0.5) / 0.5) * Math.PI);
+          insRx = -0.14 * sub * env;
+          insRy = -0.92 * sub * env;
+          insRz = 0.62 * env;
+        }
+      } else if (style === 'heavy') {
+        // Broad slower LMG tilt so heavy chassis stays cleanly in frame
+        insX = -0.09 * env;
+        insY = 0.05 * env;
+        insZ = 0.04 * env;
+        insRx = 0.10 * Math.sin(p * Math.PI) * env;
+        insRy = 0.68 * Math.sin(p * Math.PI * 2) * env;
+        insRz = (p < 0.5 ? -0.34 : 0.38) * env;
+      } else if (p < 0.52) {
         const sub = Math.sin((p / 0.52) * Math.PI);
         insX = -0.11 * env;
         insY = 0.075 * env;
@@ -1699,7 +1865,7 @@ export class FpsEngine {
     }
 
     const swingRot = this.meleeSwingTimer > 0 ? Math.sin(this.meleeSwingTimer * 18) * 1.15 : 0;
-    const landDip = -this.player.landingImpact * 0.042 * damp;
+    const landDip = -this.player.landingImpact * prof.landDip * damp;
 
     const px = hipX + (adsX - hipX) * this.adsBlend + bobX + this.swayPos.x + this.recoilSpring.x + spX + relX + insX;
     const py = hipY + (adsY - hipY) * this.adsBlend + bobY + idleBreathY + this.swayPos.y + this.recoilSpring.y + spY + relY + insY + drawDropY + landDip;
@@ -1738,7 +1904,7 @@ export class FpsEngine {
 
       const gripR = this.vmWeaponMesh.userData.gripRight || sc.tmpV.set(0, -0.06, 0.09);
       const gripL = this.vmWeaponMesh.userData.gripLeft || sc.tmpV.set(-0.02, -0.03, -0.24);
-      const isOneHandedMelee = isMelee && !this.vmWeaponMesh.userData.isTwoHandedMelee;
+      const isOneHandedMelee = isMelee && !isTwoHandedMelee;
 
       sc.targetR.copy(gripR);
       this.vmWeaponMesh.localToWorld(sc.targetR);
@@ -1747,16 +1913,36 @@ export class FpsEngine {
         // Keep off-hand anchored off-axis in vmScene space so it never floats across camera during knife swings
         const cb = this.meleeSwingTimer > 0 ? Math.sin(this.meleeSwingTimer * 18) * 0.06 : 0;
         sc.targetL.set(-0.36 - cb * 0.4, -0.46 - Math.abs(cb) * 0.3, -0.20 - cb);
+      } else if (isRevolver && this.reloading && animParts.cylinder) {
+        animParts.cylinder.getWorldPosition(sc.targetL);
+        sc.targetL.x -= 0.025;
+      } else if (isDoubleBarrel && this.reloading && animParts.barrelBreak) {
+        animParts.barrelBreak.getWorldPosition(sc.targetL);
+        sc.targetL.y += 0.035;
+        sc.targetL.z += 0.025;
+      } else if (isLmg && this.reloading && reloadPhase < 0.25 && animParts.topCover) {
+        animParts.topCover.getWorldPosition(sc.targetL);
+        sc.targetL.y += 0.02;
+      } else if (isLmg && this.reloading && reloadPhase >= 0.72 && reloadPhase < 0.86 && animParts.topCover) {
+        animParts.topCover.getWorldPosition(sc.targetL);
+        sc.targetL.y += 0.035;
+      } else if (isLmg && this.reloading && reloadPhase >= 0.86 && animParts.bolt) {
+        animParts.bolt.getWorldPosition(sc.targetL);
+      } else if (this.reloading && reloadPhase >= 0.78 && animParts.pump && !animParts.mag) {
+        sc.targetL.copy(gripL);
+        sc.targetL.z += pumpOffsetZ;
+        this.vmWeaponMesh.localToWorld(sc.targetL);
       } else if (this.reloading && reloadPhase < 0.80 && animParts.mag) {
         animParts.mag.getWorldPosition(sc.targetL);
-        sc.targetL.y -= 0.04;
+        sc.targetL.y += isP90 ? 0.03 : -0.04;
       } else if (this.reloading && reloadPhase >= 0.80 && (animParts.bolt || animParts.slide)) {
         (animParts.bolt || animParts.slide).getWorldPosition(sc.targetL);
-      } else if (this.inspectTimer > 0) {
-        sc.targetL.copy(gripL).add(sc.tmpV.set(-0.015, -0.035, 0.05));
+      } else if (this.inspectTimer > 0 && !isTwoHandedMelee) {
+        sc.targetL.copy(gripL).add(sc.tmpV.set(-0.015, isPistol ? -0.02 : -0.035, 0.05));
         this.vmWeaponMesh.localToWorld(sc.targetL);
       } else {
         sc.targetL.copy(gripL);
+        if (pumpOffsetZ > 0) sc.targetL.z += pumpOffsetZ;
         if (isPistol && this.adsBlend > 0.01) {
           sc.targetL.y -= 0.018 * this.adsBlend;
           sc.targetL.x -= 0.006 * this.adsBlend;
@@ -1788,7 +1974,7 @@ export class FpsEngine {
         const underId = w?.config?.attachments?.underbarrel || 'none';
         if (isPistol) {
           sc.tmpE.set(0.28, 0.12, 1.24, 'XYZ');
-        } else if (underId === 'vertical_grip' || underId === 'merc_grip') {
+        } else if (underId === 'vertical_grip' || underId === 'merc_grip' || isTwoHandedMelee) {
           sc.tmpE.set(0.15, 0.08, 1.48, 'XYZ');
         } else {
           sc.tmpE.set(0.10, 0.14, 1.95, 'XYZ');
@@ -1990,6 +2176,7 @@ export class FpsEngine {
       }
       : { active: false, phase: 'idle', progress: 0 };
 
+    const activeDisplay = getWeaponDisplayInfo(w?.def, w?.config);
     this.cb.onHudUpdate({
       force,
       fps: this.fps,
@@ -2008,7 +2195,8 @@ export class FpsEngine {
       firing: this.firing || this.fireCooldown > 0,
       yaw: this.player.yaw,
       pos: { x: this.player.pos.x, y: this.player.pos.y, z: this.player.pos.z },
-      weaponName: w?.def?.name || '',
+      weaponName: activeDisplay.primary,
+      weaponOfficialName: activeDisplay.hasCustom ? activeDisplay.official : '',
       weaponSlot: w?.slot || 'primary',
       weaponIdx: this.activeSlotIdx,
       mag: w?.mag ?? 0,
@@ -2080,7 +2268,16 @@ export class FpsEngine {
         .map((b) => ({ name: b.name, team: b.team, kills: b.kills, deaths: b.deaths, isZombie: false, isSupportBot: b.isSupportBot })),
       pointerLocked: this.pointerLocked,
       adsBlend: this.adsBlend,
-      slots: this.slots.map((sl) => ({ name: sl.def.name, slot: sl.slot, mag: sl.mag, reserve: sl.reserve })),
+      slots: this.slots.map((sl) => {
+        const sdn = getWeaponDisplayInfo(sl.def, sl.config);
+        return {
+          name: sdn.primary,
+          officialName: sdn.hasCustom ? sdn.official : '',
+          slot: sl.slot,
+          mag: sl.mag,
+          reserve: sl.reserve,
+        };
+      }),
     });
   }
 
@@ -2123,8 +2320,15 @@ export class FpsEngine {
       }
     }
 
+    const activeDisplay = getWeaponDisplayInfo(w?.def, w?.config);
+    const prof = getWeaponMotionProfile(w?.def);
     return {
       activeWeaponId: w?.id || null,
+      weaponFamily: this.vmWeaponMesh?.userData?.weaponFamily || null,
+      chassisAssetId: this.vmWeaponMesh?.userData?.chassisAssetId || null,
+      attachmentAssetIds: this.vmWeaponMesh?.userData?.attachmentAssetIds || [],
+      weaponDisplayName: activeDisplay.inline,
+      motionProfile: prof.id,
       isModularGlb: Boolean(this.vmWeaponMesh?.userData?.isModularGlb),
       hasFpArms: Boolean(this.vmArms),
       vmVisible: Boolean(this.vmWeaponMesh?.visible),
@@ -2134,6 +2338,9 @@ export class FpsEngine {
       reloading: this.reloading,
       reloadTimer: +this.reloadTimer.toFixed(4),
       drawTimer: +this.drawTimer.toFixed(4),
+      pumpCycleTimer: +this.pumpCycleTimer.toFixed(4),
+      boltCycleTimer: +this.boltCycleTimer.toFixed(4),
+      cylinderAngle: +this.cylinderAngle.toFixed(4),
       sprintPoseBlend: +this.sprintPoseBlend.toFixed(4),
       inspectTimer: +this.inspectTimer.toFixed(4),
       thermalActive: this.thermalActive,

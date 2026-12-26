@@ -283,58 +283,190 @@ function defaultState() {
 }
 
 let state = defaultState();
+let diskApiActive = false;
+let diskSaveTimer = null;
+let diskLifecycleBound = false;
+const DISK_API_SESSION_KEY = 'arch_strike_disk_api';
+
+export function sanitizeCustomWeaponName(raw) {
+  return String(raw ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 24);
+}
+
+export function getWeaponDisplayInfo(weaponDef, cfg = null) {
+  const official = weaponDef?.name || '';
+  const sourceCfg = cfg || (weaponDef?.id ? state.weaponConfigs?.[weaponDef.id] : null);
+  const custom = sanitizeCustomWeaponName(sourceCfg?.customName || '');
+  const hasCustom = Boolean(custom && custom.toLowerCase() !== official.toLowerCase());
+  return {
+    primary: hasCustom ? custom : official,
+    official,
+    hasCustom,
+    inline: hasCustom ? `${custom} · ${official}` : official,
+  };
+}
+
+function shouldUseDiskApi() {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('arch') === '1' || params.get('disksave') === '1') {
+      sessionStorage.setItem(DISK_API_SESSION_KEY, '1');
+      return true;
+    }
+    return sessionStorage.getItem(DISK_API_SESSION_KEY) === '1';
+  } catch (_e) {
+    return false;
+  }
+}
+
+function bindDiskLifecycle() {
+  if (diskLifecycleBound || typeof window === 'undefined') return;
+  diskLifecycleBound = true;
+  const flushBeacon = () => {
+    if (diskApiActive) flushStateToDisk({ beacon: true });
+  };
+  window.addEventListener('pagehide', flushBeacon);
+  window.addEventListener('beforeunload', flushBeacon);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushBeacon();
+    });
+  }
+}
+
+function applyHardwarePresetDefault() {
+  const hw = probeHardware();
+  if (hw?.available && GRAPHICS_PRESETS[hw.recommendedPreset]) {
+    const p = GRAPHICS_PRESETS[hw.recommendedPreset];
+    Object.assign(state.settings, {
+      graphicsPreset: hw.recommendedPreset,
+      renderScale: p.renderScale,
+      maxFps: p.maxFps,
+      antialiasMode: p.antialiasMode,
+      antialias: p.antialias,
+      textureQuality: p.textureQuality,
+      anisotropy: p.anisotropy,
+      shadows: p.shadows,
+      shadowDistance: p.shadowDistance,
+      iblQuality: p.iblQuality,
+      propDensity: p.propDensity,
+      lodBias: p.lodBias,
+      particles: p.particles,
+      particleBudget: p.particleBudget,
+      postProcessing: p.postProcessing,
+      dynamicScaling: p.dynamicScaling,
+      dynamicTargetFps: p.dynamicTargetFps,
+      blurUI: p.blurUI,
+      performanceMode: p.performanceMode,
+      viewDistance: p.viewDistance,
+      showFps: p.showFps,
+    });
+    sanitizeGraphicsSettings(state.settings);
+  }
+}
+
+function mergeParsedState(parsed) {
+  const base = defaultState();
+  state = {
+    ...base,
+    ...parsed,
+    profile: { ...base.profile, ...(parsed.profile || {}) },
+    settings: {
+      ...base.settings,
+      ...(parsed.settings || {}),
+      crosshair: { ...base.settings.crosshair, ...(parsed.settings?.crosshair || {}) },
+    },
+    loadouts: Array.isArray(parsed.loadouts) && parsed.loadouts.length === 5 ? parsed.loadouts : base.loadouts,
+    weaponConfigs: parsed.weaponConfigs && typeof parsed.weaponConfigs === 'object' ? parsed.weaponConfigs : {},
+    blueprints: parsed.blueprints && typeof parsed.blueprints === 'object' ? parsed.blueprints : {},
+  };
+  for (const [wid, wc] of Object.entries(state.weaponConfigs)) {
+    if (wc && typeof wc === 'object') {
+      wc.customName = sanitizeCustomWeaponName(wc.customName || '');
+    } else {
+      delete state.weaponConfigs[wid];
+    }
+  }
+  sanitizeGraphicsSettings(state.settings);
+  return state;
+}
+
+let diskSaveInFlight = false;
+let diskSaveDirty = false;
+
+export function flushStateToDisk({ beacon = false } = {}) {
+  if (!diskApiActive || typeof window === 'undefined') return false;
+  if (diskSaveTimer) {
+    clearTimeout(diskSaveTimer);
+    diskSaveTimer = null;
+  }
+  let json = '';
+  try {
+    json = JSON.stringify(state);
+  } catch (_e) {
+    return false;
+  }
+  if (beacon) {
+    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      try {
+        const ok = navigator.sendBeacon('/api/state', new Blob([json], { type: 'application/json' }));
+        if (ok) return true;
+      } catch (_e) {
+        // Fallback to keepalive fetch
+      }
+    }
+    if (typeof fetch === 'function') {
+      fetch('/api/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: json,
+        keepalive: true,
+      }).catch(() => {});
+      return true;
+    }
+    return false;
+  }
+  if (typeof fetch === 'function') {
+    if (diskSaveInFlight) {
+      diskSaveDirty = true;
+      return true;
+    }
+    diskSaveInFlight = true;
+    diskSaveDirty = false;
+    fetch('/api/state', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: json,
+    })
+      .then((r) => r.text().catch(() => {}))
+      .catch(() => {})
+      .finally(() => {
+        diskSaveInFlight = false;
+        if (diskSaveDirty && diskApiActive) {
+          flushStateToDisk();
+        }
+      });
+    return true;
+  }
+  return false;
+}
+
+export function isDiskApiActive() {
+  return diskApiActive;
+}
 
 export function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw);
-      const base = defaultState();
-      state = {
-        ...base,
-        ...parsed,
-        profile: { ...base.profile, ...(parsed.profile || {}) },
-        settings: {
-          ...base.settings,
-          ...(parsed.settings || {}),
-          crosshair: { ...base.settings.crosshair, ...(parsed.settings?.crosshair || {}) },
-        },
-        loadouts: Array.isArray(parsed.loadouts) && parsed.loadouts.length === 5 ? parsed.loadouts : base.loadouts,
-        weaponConfigs: parsed.weaponConfigs || {},
-        blueprints: parsed.blueprints || {},
-      };
-      sanitizeGraphicsSettings(state.settings);
+      mergeParsedState(JSON.parse(raw));
     } else {
-      // First run with no saved settings: non-intrusively suggest preset from hardware probe
       state = defaultState();
-      const hw = probeHardware();
-      if (hw?.available && GRAPHICS_PRESETS[hw.recommendedPreset]) {
-        const p = GRAPHICS_PRESETS[hw.recommendedPreset];
-        Object.assign(state.settings, {
-          graphicsPreset: hw.recommendedPreset,
-          renderScale: p.renderScale,
-          maxFps: p.maxFps,
-          antialiasMode: p.antialiasMode,
-          antialias: p.antialias,
-          textureQuality: p.textureQuality,
-          anisotropy: p.anisotropy,
-          shadows: p.shadows,
-          shadowDistance: p.shadowDistance,
-          iblQuality: p.iblQuality,
-          propDensity: p.propDensity,
-          lodBias: p.lodBias,
-          particles: p.particles,
-          particleBudget: p.particleBudget,
-          postProcessing: p.postProcessing,
-          dynamicScaling: p.dynamicScaling,
-          dynamicTargetFps: p.dynamicTargetFps,
-          blurUI: p.blurUI,
-          performanceMode: p.performanceMode,
-          viewDistance: p.viewDistance,
-          showFps: p.showFps,
-        });
-        sanitizeGraphicsSettings(state.settings);
-      }
+      applyHardwarePresetDefault();
     }
   } catch (_e) {
     state = defaultState();
@@ -342,17 +474,72 @@ export function loadState() {
   return state;
 }
 
-export function saveState() {
+export async function loadStateAsync({ skipDisk = false } = {}) {
+  const useDisk = shouldUseDiskApi();
+  if (useDisk) bindDiskLifecycle();
+  if (skipDisk || !useDisk) {
+    if (useDisk) diskApiActive = true;
+    return loadState();
+  }
+
+  let hadLocal = false;
+  try {
+    hadLocal = Boolean(localStorage.getItem(STORAGE_KEY));
+  } catch (_e) {
+    hadLocal = false;
+  }
+
+  try {
+    const resp = await fetch('/api/state', { method: 'GET', cache: 'no-store' });
+    if (resp.status === 200) {
+      const parsed = await resp.json();
+      if (parsed && typeof parsed === 'object') {
+        mergeParsedState(parsed);
+        diskApiActive = true;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (_e) {
+          // Ignore quota errors
+        }
+        return state;
+      }
+    } else if (resp.status === 204) {
+      diskApiActive = true;
+      loadState();
+      if (hadLocal) flushStateToDisk();
+      return state;
+    } else if (resp.status === 404 || resp.status === 405) {
+      diskApiActive = false;
+    }
+  } catch (_e) {
+    diskApiActive = false;
+  }
+  return loadState();
+}
+
+export function saveState({ immediate = false } = {}) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch (_e) {
     // Ignore storage quota errors
   }
+  if (diskApiActive) {
+    if (immediate) {
+      flushStateToDisk();
+    } else {
+      if (diskSaveTimer) clearTimeout(diskSaveTimer);
+      diskSaveTimer = setTimeout(() => {
+        diskSaveTimer = null;
+        flushStateToDisk();
+      }, 250);
+    }
+  }
 }
 
 export function resetState() {
   state = defaultState();
-  saveState();
+  applyHardwarePresetDefault();
+  saveState({ immediate: true });
   return state;
 }
 
@@ -367,15 +554,32 @@ export function getActiveLoadout() {
 export function getWeaponConfig(weaponId) {
   const def = WEAPON_BY_ID[weaponId] || MELEE_BY_ID[weaponId];
   if (!def) return null;
-  if (!state.weaponConfigs[weaponId]) {
-    state.weaponConfigs[weaponId] = createDefaultCustomConfig(def);
+  const existing = state.weaponConfigs[weaponId];
+  if (!existing) {
+    return createDefaultCustomConfig(def);
   }
-  return state.weaponConfigs[weaponId];
+  if (typeof existing.customName !== 'string') {
+    existing.customName = '';
+  }
+  return existing;
 }
 
 export function setWeaponConfig(weaponId, cfg) {
-  state.weaponConfigs[weaponId] = JSON.parse(JSON.stringify(cfg));
+  const copy = JSON.parse(JSON.stringify(cfg));
+  copy.customName = sanitizeCustomWeaponName(copy.customName || '');
+  state.weaponConfigs[weaponId] = copy;
   saveState();
+}
+
+export function setWeaponCustomName(weaponId, rawName) {
+  const def = WEAPON_BY_ID[weaponId] || MELEE_BY_ID[weaponId];
+  if (!def) return '';
+  const cfg = state.weaponConfigs[weaponId] || createDefaultCustomConfig(def);
+  const clean = sanitizeCustomWeaponName(rawName);
+  cfg.customName = clean;
+  state.weaponConfigs[weaponId] = cfg;
+  saveState({ immediate: true });
+  return clean;
 }
 
 export function resetWeaponConfig(weaponId) {
@@ -432,7 +636,7 @@ export function addReward({ credits = 0, xp = 0, kills = 0, deaths = 0, win = fa
   if (zombieWave > state.profile.zombiesBestWave) state.profile.zombiesBestWave = zombieWave;
   const newLevel = Math.min(55, 1 + Math.floor(state.profile.xp / 1200));
   state.profile.level = Math.max(state.profile.level, newLevel);
-  saveState();
+  saveState({ immediate: true });
 }
 
 export function applyGraphicsPreset(presetId) {
@@ -495,8 +699,9 @@ export function exportStateJson() {
 export function importStateJson(jsonStr) {
   const parsed = JSON.parse(jsonStr);
   if (!parsed || typeof parsed !== 'object') throw new Error('JSON inválido');
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
-  return loadState();
+  mergeParsedState(parsed);
+  saveState({ immediate: true });
+  return state;
 }
 
 // Sanity ensure all weapons have valid config helper

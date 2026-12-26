@@ -239,9 +239,14 @@ for (const entry of manifest.assets) {
     for (const bn of ['upperarm_L', 'forearm_L', 'hand_L', 'upperarm_R', 'forearm_R', 'hand_R']) {
       assert.ok(gltf.scene.getObjectByName(bn), `fp_arms sin hueso ${bn}`);
     }
-  } else if (entry.id === 'weapon_m4a1' || entry.id === 'weapon_p320') {
+  } else if (entry.category === 'weapon') {
     assert.ok(totalTris <= entry.budgetMaxTris, `${entry.id} tris=${totalTris} > ${entry.budgetMaxTris}`);
     for (const sock of ['socket_optic', 'socket_muzzle', 'socket_underbarrel', 'socket_laser', 'socket_mag', 'socket_stock', 'socket_charm', 'grip_left', 'grip_right', 'eye_point', 'muzzle_point', 'eject_point']) {
+      assert.ok(gltf.scene.getObjectByName(sock), `${entry.id} sin socket ${sock}`);
+    }
+  } else if (entry.category === 'melee') {
+    assert.ok(totalTris <= entry.budgetMaxTris, `${entry.id} tris=${totalTris} > ${entry.budgetMaxTris}`);
+    for (const sock of ['grip_right', 'grip_left', 'socket_charm', 'eye_point']) {
       assert.ok(gltf.scene.getObjectByName(sock), `${entry.id} sin socket ${sock}`);
     }
   } else if (entry.budgetMaxTris) {
@@ -249,10 +254,12 @@ for (const entry of manifest.assets) {
   }
 }
 
+const weaponAttBytes = (catBytes.weapon || 0) + (catBytes.attachment || 0) + (catBytes.melee || 0);
+assert.ok(weaponAttBytes / (1024 * 1024) <= 5.0, `Armas+aditamentos+melee exceden 5.0 MB: ${(weaponAttBytes / 1048576).toFixed(2)} MB`);
 assert.ok(propsDiskBytes / (1024 * 1024) <= 3.5, `Props Dust Arena exceden 3.5 MB: ${(propsDiskBytes / 1048576).toFixed(2)} MB`);
 assert.ok(totalDiskBytes / (1024 * 1024) <= 8.0, `Assets totales exceden 8 MB: ${(totalDiskBytes / 1048576).toFixed(2)} MB`);
 
 const catSummary = Object.entries(catBytes).map(([k, v]) => `${k}=${(v / 1024).toFixed(1)}KB`).join(', ');
 console.log(`GLB CATEGORIES: ${catSummary}`);
-console.log(`GLB MANIFEST OK: ${manifest.assets.length} files parsed, total=${(totalDiskBytes / 1024).toFixed(1)}KB (${(totalDiskBytes / 1048576).toFixed(3)}MB), dustProps=${(propsDiskBytes / 1024).toFixed(1)}KB`);
+console.log(`GLB MANIFEST OK: ${manifest.assets.length} files parsed, total=${(totalDiskBytes / 1024).toFixed(1)}KB (${(totalDiskBytes / 1048576).toFixed(3)}MB), weapons+melee+att=${(weaponAttBytes / 1048576).toFixed(3)}MB, dustProps=${(propsDiskBytes / 1024).toFixed(1)}KB`);
 console.log(`OK VERIFY_GAME_DATA: ${WEAPON_CATALOG.length} firearms (all 33 ref present), ${MELEE_CATALOG.length} melee, ${EQUIPMENT_CATALOG.length} equipment, ${KILLSTREAK_CATALOG.length} streaks, ${MAP_CATALOG.length} maps.`);

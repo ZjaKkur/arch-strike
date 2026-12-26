@@ -1,6 +1,6 @@
 # Third-Party Licenses & Asset Provenance
 
-Arch Strike 2.0 (Etapa 2 — `dev/2.0`) keeps all runtime code and 3D assets **100% offline** with zero external CDN dependencies.
+Arch Strike 2.0 (Etapa 3 — `dev/2.0`) keeps all runtime code and 3D assets **100% offline** with zero external CDN dependencies.
 
 ## Libraries & Build Tooling
 
@@ -11,7 +11,7 @@ Arch Strike 2.0 (Etapa 2 — `dev/2.0`) keeps all runtime code and 3D assets **1
 
 ## First-Party 3D Assets (`public/assets/models/**/*.glb`)
 
-All `.glb` models generated for the Vertical Slice and Stage 2 are **first-party procedural assets authored by the Arch Strike project** via the reproducible generator [`scripts/build_vertical_slice_assets.mjs`](scripts/build_vertical_slice_assets.mjs) and distributed under the repository's **MIT License** (see [`LICENSE`](LICENSE)).
+All `.glb` models generated for the Vertical Slice, Stage 2, and Stage 3 are **first-party procedural assets authored by the Arch Strike project** via the reproducible generator [`scripts/build_vertical_slice_assets.mjs`](scripts/build_vertical_slice_assets.mjs) and distributed under the repository's **MIT License** (see [`LICENSE`](LICENSE)).
 
 - Manifest with exact triangle counts, bone counts, animation clips, sockets, and file sizes: [`assets/ASSETS_MANIFEST.json`](assets/ASSETS_MANIFEST.json).
 - Re-generate all `.glb` files deterministically with:
@@ -30,13 +30,17 @@ Any `.glb` under `public/assets/models/` can be replaced directly with a hand-cr
    - Optional material `mat_soldier` (if it has an embedded PBR `map`, the engine preserves it; otherwise it applies the team atlas Blue/Red/FFA).
 2. **First-Person Arms (`weapons/fp_arms.glb`):**
    - `SkinnedMesh` named `FP_Arms_Mesh` (`≤ 2,800 tris`, `≤ 500 KB`), canonical `-Z` bone chains (`upperarm_L -> forearm_L -> hand_L`, `upperarm_R -> forearm_R -> hand_R`).
-3. **Modular Weapons (`weapons/m4a1.glb`, `weapons/p320.glb`):**
+3. **Modular Firearms (15 chassis GLBs covering all 44 firearms, each `≤ 600 KB`, `≤ 3,500 tris`):**
+   - `m4a1`, `scar_dmr`, `ak`, `bullpup`, `p90`, `smg`, `smg_vector`, `smg_mac10`, `sniper`, `shotgun_pump`, `shotgun_double`, `lmg`, `p320`, `pistol_heavy`, `revolver`.
    - Oriented toward `-Z`, up `+Y`.
    - Material slots: `mat_receiver`, `mat_barrel`, `mat_stock`, `mat_mag`, `mat_darkmetal`.
    - Named sockets: `socket_optic`, `socket_muzzle`, `socket_underbarrel`, `socket_laser`, `socket_mag`, `socket_stock`, `socket_charm`, `grip_left`, `grip_right`, `eye_point`, `muzzle_point`, `eject_point`.
-   - Animated child parts: `part_bolt` / `part_slide`, `part_barrel_assembly`, `part_iron_rear`, `part_iron_front`.
-4. **Attachments (`weapons/attachments/*.glb`):** each `≤ 600 tris`, `≤ 180 KB`, preserving `eye_point`/`reticle_mesh` (optics), `muzzle_point` (muzzles), `grip_left` (grips), `flashlight_point`, `laser_origin`.
-5. **Modular Map Props (Stage 1 + Stage 2, total `≤ 3.5 MB` combined):**
+   - Animated child parts: `part_bolt`, `part_slide`, `part_pump`, `part_cylinder`, `part_topcover`, `part_barrel_break`, `part_barrel_assembly`, `part_iron_rear`, `part_iron_front`.
+4. **Melee Weapons (6 GLBs, each `≤ 250 KB`, `≤ 1,800 tris`):**
+   - `melee_kabar`, `melee_karambit`, `melee_balisong`, `melee_katana`, `melee_tomahawk`, `melee_baton` (`grip_right`, `grip_left`, `socket_charm`, `eye_point`).
+5. **Family-Adapted Attachments (40 GLBs under `weapons/attachments/`, each `≤ 600 tris`, `≤ 180 KB`):**
+   - Universal optics/muzzles/underbarrel/laser + family-specific stocks (AR/SCAR/AK/SMG/Sniper/Shotgun/LMG), magazines (5.56/7.62/AK curved/SMG/P90 top/Sniper/LMG brass-belt box/Pistol), sniper brake, shotgun choke, and `att_carry_handle`.
+6. **Modular Map Props (Stage 1 + Stage 2, total `≤ 3.5 MB` combined):**
    - `props/dust_arena/*.glb` (8 assets, grounded `prop_dust_canopy` with posts anchored at `y = 0`)
    - `props/nuketown/*.glb` (7 assets: window, doorframe, bus/truck details, fence, lamp, tree)
    - `props/shipment/*.glb` (4 assets: unit `1×1×1` container trim, floodlight tower, pallet, hazard sign)

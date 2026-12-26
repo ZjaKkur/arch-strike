@@ -1,9 +1,9 @@
 // Vista Lobby: Selector de 7 modos (+ opción Zombies Solo / Bots de apoyo), 6 mapas CS/CoD y resumen de clase activa
-import { GAME_MODES, getActiveLoadout, getState, saveState } from '../state/gameState.js';
+import { GAME_MODES, getActiveLoadout, getState, getWeaponConfig, getWeaponDisplayInfo, saveState } from '../state/gameState.js';
 import { MAP_CATALOG } from '../maps/mapCatalog.js';
 import { WEAPON_BY_ID, MELEE_BY_ID, EQUIPMENT_BY_ID } from '../weapons/weaponCatalog.js';
 import { renderWeaponThumbnail } from '../weapons/weaponThumbnailer.js';
-import { getWeaponConfig } from '../state/gameState.js';
+import { escapeHtml } from '../utils/dispose3d.js';
 
 export function renderLobby(container, actions) {
   const st = getState();
@@ -14,9 +14,16 @@ export function renderLobby(container, actions) {
   const lDef = EQUIPMENT_BY_ID[lo.lethal] || EQUIPMENT_BY_ID.f1_frag;
   const tDef = EQUIPMENT_BY_ID[lo.tactical] || EQUIPMENT_BY_ID.flashbang;
 
-  const pThumb = renderWeaponThumbnail(pDef, getWeaponConfig(pDef.id)) || '';
-  const sThumb = renderWeaponThumbnail(sDef, getWeaponConfig(sDef.id)) || '';
-  const mThumb = renderWeaponThumbnail(mDef, getWeaponConfig(mDef.id)) || '';
+  const pCfg = getWeaponConfig(pDef.id);
+  const sCfg = getWeaponConfig(sDef.id);
+  const mCfg = getWeaponConfig(mDef.id);
+  const pDn = getWeaponDisplayInfo(pDef, pCfg);
+  const sDn = getWeaponDisplayInfo(sDef, sCfg);
+  const mDn = getWeaponDisplayInfo(mDef, mCfg);
+
+  const pThumb = renderWeaponThumbnail(pDef, pCfg) || '';
+  const sThumb = renderWeaponThumbnail(sDef, sCfg) || '';
+  const mThumb = renderWeaponThumbnail(mDef, mCfg) || '';
 
   const modesHtml = GAME_MODES.map((m) => `
     <button class="mode-card ${st.selectedMode === m.id ? 'active' : ''}" data-mode="${m.id}">
@@ -83,16 +90,16 @@ export function renderLobby(container, actions) {
           </div>
           <div class="loadout-summary-card">
             <div class="summary-row">
-              <div><div class="summary-label">PRIMARIA</div><div class="summary-val">${pDef.name}</div></div>
-              ${pThumb ? `<img class="summary-thumb" src="${pThumb}" alt="${pDef.name}" />` : ''}
+              <div><div class="summary-label">PRIMARIA</div><div class="summary-val">${escapeHtml(pDn.primary)}${pDn.hasCustom ? ` <span class="w-card-official">· ${escapeHtml(pDn.official)}</span>` : ''}</div></div>
+              ${pThumb ? `<img class="summary-thumb" src="${pThumb}" alt="${escapeHtml(pDn.primary)}" />` : ''}
             </div>
             <div class="summary-row">
-              <div><div class="summary-label">SECUNDARIA</div><div class="summary-val">${sDef.name}</div></div>
-              ${sThumb ? `<img class="summary-thumb" src="${sThumb}" alt="${sDef.name}" />` : ''}
+              <div><div class="summary-label">SECUNDARIA</div><div class="summary-val">${escapeHtml(sDn.primary)}${sDn.hasCustom ? ` <span class="w-card-official">· ${escapeHtml(sDn.official)}</span>` : ''}</div></div>
+              ${sThumb ? `<img class="summary-thumb" src="${sThumb}" alt="${escapeHtml(sDn.primary)}" />` : ''}
             </div>
             <div class="summary-row">
-              <div><div class="summary-label">CUERPO A CUERPO</div><div class="summary-val">${mDef.name}</div></div>
-              ${mThumb ? `<img class="summary-thumb" src="${mThumb}" alt="${mDef.name}" />` : ''}
+              <div><div class="summary-label">CUERPO A CUERPO</div><div class="summary-val">${escapeHtml(mDn.primary)}${mDn.hasCustom ? ` <span class="w-card-official">· ${escapeHtml(mDn.official)}</span>` : ''}</div></div>
+              ${mThumb ? `<img class="summary-thumb" src="${mThumb}" alt="${escapeHtml(mDn.primary)}" />` : ''}
             </div>
             <div class="summary-row">
               <div><div class="summary-label">LETAL / TÁCTICO</div><div class="summary-val">${lDef.name} • ${tDef.name}</div></div>

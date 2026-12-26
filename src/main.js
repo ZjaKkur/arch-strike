@@ -1,6 +1,6 @@
 // Orquestador principal SPA de Arch Strike Version 1
 import {
-  loadState, getState, getActiveLoadout, saveState, applyGraphicsPreset, resetState, HUD_THEMES, GAME_MODES, GRAPHICS_PRESETS,
+  loadStateAsync, getState, getActiveLoadout, saveState, applyGraphicsPreset, resetState, HUD_THEMES, GAME_MODES, GRAPHICS_PRESETS,
 } from './state/gameState.js';
 import { MAP_BY_ID } from './maps/mapCatalog.js';
 import { ArmoryScene } from './engine/armoryScene.js';
@@ -14,7 +14,7 @@ import { renderSettings } from './ui/settingsUI.js';
 import { audio } from './audio/audioEngine.js';
 import { escapeHtml } from './utils/dispose3d.js';
 import { assetManager } from './assets/assetManager.js';
-import { invalidateWeaponThumbnail } from './weapons/weaponThumbnailer.js';
+import { invalidateAllWeaponThumbnails } from './weapons/weaponThumbnailer.js';
 
 let currentView = 'lobby';
 let activeGunsmithWeaponId = 'm4a1';
@@ -292,27 +292,41 @@ function buildActions() {
   };
 }
 
-function applyArchQueryParams() {
+function applyArchQueryParams(forceSave = false) {
   const params = new URLSearchParams(window.location.search);
-  if (params.get('reset') === '1') resetState();
   const st = getState();
+  let modified = false;
   const perfParam = params.get('perf');
-  if (perfParam && GRAPHICS_PRESETS[perfParam]) applyGraphicsPreset(perfParam);
+  if (perfParam && GRAPHICS_PRESETS[perfParam]) {
+    applyGraphicsPreset(perfParam);
+    modified = true;
+  }
   const modeParam = params.get('mode');
-  if (modeParam && GAME_MODES.some((m) => m.id === modeParam)) st.selectedMode = modeParam;
+  if (modeParam && GAME_MODES.some((m) => m.id === modeParam)) {
+    st.selectedMode = modeParam;
+    modified = true;
+  }
   const mapParam = params.get('map');
-  if (mapParam && MAP_BY_ID[mapParam]) st.selectedMap = mapParam;
+  if (mapParam && MAP_BY_ID[mapParam]) {
+    st.selectedMap = mapParam;
+    modified = true;
+  }
   const hudParam = params.get('hud');
-  if (hudParam && HUD_THEMES.some((h) => h.id === hudParam)) st.settings.hudTheme = hudParam;
+  if (hudParam && HUD_THEMES.some((h) => h.id === hudParam)) {
+    st.settings.hudTheme = hudParam;
+    modified = true;
+  }
   if (params.get('zbots') !== null) {
     const zb = Number(params.get('zbots'));
     st.zombieBots = Number.isFinite(zb) ? Math.max(0, Math.min(3, Math.round(zb))) : 0;
+    modified = true;
   }
   if (params.get('mute') === '1') {
     st.settings.audioMuted = true;
     audio.setVolumes({ muted: true });
+    modified = true;
   }
-  saveState();
+  if (modified || forceSave) saveState({ immediate: true });
   const autoBench = params.get('bench') === '1';
   return { quickPlay: params.get('quickplay') === '1' || autoBench, autoBench };
 }
@@ -321,8 +335,15 @@ let preloadDone = false;
 let preloadPromise = null;
 
 async function boot() {
-  loadState();
-  const { quickPlay, autoBench } = applyArchQueryParams();
+  const params = new URLSearchParams(window.location.search);
+  const isReset = params.get('reset') === '1';
+  if (isReset) {
+    await loadStateAsync({ skipDisk: true });
+    resetState();
+  } else {
+    await loadStateAsync();
+  }
+  const { quickPlay, autoBench } = applyArchQueryParams(isReset);
   document.body.classList.toggle('perf-no-blur', !getState().settings.blurUI);
 
   document.querySelectorAll('.nav-btn').forEach((btn) => {
@@ -335,8 +356,7 @@ async function boot() {
   preloadPromise = assetManager.preloadVerticalSlice().then((ok) => {
     preloadDone = true;
     if (ok) {
-      invalidateWeaponThumbnail('m4a1');
-      invalidateWeaponThumbnail('p320');
+      invalidateAllWeaponThumbnails();
       const actions = buildActions();
       if (currentView === 'gunsmith' && armoryScene) {
         renderGunsmith(document.getElementById('gunsmith-ui'), armoryScene, activeGunsmithWeaponId, actions);

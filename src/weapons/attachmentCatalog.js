@@ -166,6 +166,7 @@ export function createDefaultCustomConfig(weaponDef) {
     reticleColor: '#ef4444',
     charm: 'none',
     tracer: 'default',
+    customName: '',
   };
 }
 

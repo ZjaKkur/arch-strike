@@ -8,7 +8,7 @@ import {
 } from '../weapons/attachmentCatalog.js';
 import { getWeaponDef } from '../weapons/weaponCatalog.js';
 import {
-  getState, getWeaponConfig, setWeaponConfig, resetWeaponConfig,
+  getState, getWeaponConfig, setWeaponConfig, setWeaponCustomName, getWeaponDisplayInfo, resetWeaponConfig,
   saveBlueprint, deleteBlueprint,
 } from '../state/gameState.js';
 import { invalidateWeaponThumbnail } from '../weapons/weaponThumbnailer.js';
@@ -23,6 +23,7 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
   const def = getWeaponDef(weaponId) || getWeaponDef('m4a1');
   const st = getState();
   const cfg = JSON.parse(JSON.stringify(getWeaponConfig(def.id)));
+  const dn = getWeaponDisplayInfo(def, cfg);
   const isMelee = def.slot === 'melee';
   if (lastWeaponId !== def.id) {
     lastWeaponId = def.id;
@@ -173,11 +174,17 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
   container.innerHTML = `
     <div class="gs-panel">
       <div class="gs-header">
-        <div>
+        <div style="min-width:0;">
           <div style="font-size:10px;color:var(--accent);font-weight:900;letter-spacing:1.2px;">GUNSMITH 3D • ${def.category ? def.category.toUpperCase() : 'CUERPO A CUERPO'}</div>
-          <div class="gs-title">${def.name}</div>
+          <div class="gs-title">${escapeHtml(dn.primary)}</div>
+          ${dn.hasCustom ? `<div class="gs-official-sub">Modelo base: ${escapeHtml(dn.official)}</div>` : ''}
         </div>
         <button class="btn-secondary" id="gs-back">← Armería</button>
+      </div>
+      <div class="gs-rename-row">
+        <input id="gs-custom-name" maxlength="24" placeholder="Alias personalizado (${escapeHtml(dn.official)})..." value="${escapeHtml(cfg.customName || '')}" />
+        <button class="btn-primary-sm" id="gs-rename-save" title="Guardar nombre">✓</button>
+        <button class="btn-secondary" id="gs-rename-clear" title="Restaurar nombre oficial" ${dn.hasCustom ? '' : 'disabled'}>↺</button>
       </div>
       <div class="gs-tabs">
         ${!isMelee ? `<button class="gs-tab ${gsTab === 'attachments' ? 'active' : ''}" data-gs-tab="attachments">Aditamentos</button>` : '<div></div>'}
@@ -217,6 +224,30 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
   `;
 
   container.querySelector('#gs-back').onclick = () => actions.goTo('armory');
+  const nameInput = container.querySelector('#gs-custom-name');
+  const saveRename = () => {
+    const clean = setWeaponCustomName(def.id, nameInput?.value || '');
+    cfg.customName = clean;
+    renderGunsmith(container, armoryScene, def.id, actions);
+  };
+  const renameSaveBtn = container.querySelector('#gs-rename-save');
+  if (renameSaveBtn) renameSaveBtn.onclick = saveRename;
+  if (nameInput) {
+    nameInput.onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveRename();
+      }
+    };
+  }
+  const renameClearBtn = container.querySelector('#gs-rename-clear');
+  if (renameClearBtn) {
+    renameClearBtn.onclick = () => {
+      setWeaponCustomName(def.id, '');
+      cfg.customName = '';
+      renderGunsmith(container, armoryScene, def.id, actions);
+    };
+  }
   container.querySelector('#gs-reset').onclick = () => {
     resetWeaponConfig(def.id);
     invalidateWeaponThumbnail(def.id);

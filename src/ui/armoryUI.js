@@ -8,8 +8,9 @@ import {
 import { computeWeaponStats } from '../weapons/attachmentCatalog.js';
 import { renderWeaponThumbnail } from '../weapons/weaponThumbnailer.js';
 import {
-  getState, getActiveLoadout, getWeaponConfig, isWeaponUnlocked, unlockWeapon, saveState,
+  getState, getActiveLoadout, getWeaponConfig, getWeaponDisplayInfo, isWeaponUnlocked, unlockWeapon, saveState,
 } from '../state/gameState.js';
+import { escapeHtml } from '../utils/dispose3d.js';
 
 let activeSlot = 'primary'; // primary | secondary | melee | lethal | tactical
 let activeCategory = 'all';
@@ -33,9 +34,16 @@ export function renderArmory(container, actions) {
   const lDef = EQUIPMENT_BY_ID[lo.lethal] || EQUIPMENT_BY_ID.f1_frag;
   const tDef = EQUIPMENT_BY_ID[lo.tactical] || EQUIPMENT_BY_ID.flashbang;
 
-  const pThumb = renderWeaponThumbnail(pDef, getWeaponConfig(pDef.id)) || '';
-  const sThumb = renderWeaponThumbnail(sDef, getWeaponConfig(sDef.id)) || '';
-  const mThumb = renderWeaponThumbnail(mDef, getWeaponConfig(mDef.id)) || '';
+  const pCfg = getWeaponConfig(pDef.id);
+  const sCfg = getWeaponConfig(sDef.id);
+  const mCfg = getWeaponConfig(mDef.id);
+  const pDn = getWeaponDisplayInfo(pDef, pCfg);
+  const sDn = getWeaponDisplayInfo(sDef, sCfg);
+  const mDn = getWeaponDisplayInfo(mDef, mCfg);
+
+  const pThumb = renderWeaponThumbnail(pDef, pCfg) || '';
+  const sThumb = renderWeaponThumbnail(sDef, sCfg) || '';
+  const mThumb = renderWeaponThumbnail(mDef, mCfg) || '';
 
   // Determine items to display on right grid
   let items = [];
@@ -66,16 +74,18 @@ export function renderArmory(container, actions) {
     const isEquip = equippedId === item.id;
     const isEq = activeSlot === 'lethal' || activeSlot === 'tactical';
     const unlocked = isEq ? true : isWeaponUnlocked(item.id);
-    const thumb = isEq ? '' : (renderWeaponThumbnail(item, getWeaponConfig(item.id)) || '');
-    const stats = isEq ? null : computeWeaponStats(item, getWeaponConfig(item.id));
+    const wCfg = isEq ? null : getWeaponConfig(item.id);
+    const dn = isEq ? { primary: item.name, official: item.name, hasCustom: false } : getWeaponDisplayInfo(item, wCfg);
+    const thumb = isEq ? '' : (renderWeaponThumbnail(item, wCfg) || '');
+    const stats = isEq ? null : computeWeaponStats(item, wCfg);
     return `
       <div class="w-card rarity-${item.rarity || 'common'} ${isEquip ? 'equipped' : ''}" data-pick="${item.id}">
         ${isEquip ? '<div class="w-card-check">✓</div>' : ''}
         ${isEq ? `<div style="height:68px;display:grid;place-items:center;"><div style="width:42px;height:42px;border-radius:10px;background:${item.color};box-shadow:0 0 18px ${item.color}66;"></div></div>`
-          : (thumb ? `<img class="w-card-img" src="${thumb}" alt="${item.name}" />` : '<div style="height:78px;"></div>')}
+          : (thumb ? `<img class="w-card-img" src="${thumb}" alt="${escapeHtml(dn.primary)}" />` : '<div style="height:78px;"></div>')}
         <div class="w-card-foot">
           ${!unlocked ? `<span class="w-card-price">🔒 ◈ ${(item.price / 1000).toFixed(item.price % 1000 === 0 ? 0 : 1)}K</span>` : ''}
-          <div class="w-card-name">${item.name}</div>
+          <div class="w-card-name">${escapeHtml(dn.primary)}${dn.hasCustom ? `<span class="w-card-official"> · ${escapeHtml(dn.official)}</span>` : ''}</div>
           ${stats ? `
             <div class="w-card-bars">
               <div class="w-mini-bar" title="Daño"><i style="width:${stats.bars.damage}%"></i></div>
@@ -100,8 +110,8 @@ export function renderArmory(container, actions) {
 
         <div class="slot-box ${activeSlot === 'primary' ? 'active' : ''}" data-slot="primary">
           <div class="slot-box-kicker">PRIMARIO</div>
-          <div class="slot-box-name">${pDef.name}</div>
-          ${pThumb ? `<img class="slot-box-img" src="${pThumb}" alt="${pDef.name}" />` : ''}
+          <div class="slot-box-name">${escapeHtml(pDn.primary)}${pDn.hasCustom ? `<span class="w-official-tag">${escapeHtml(pDn.official)}</span>` : ''}</div>
+          ${pThumb ? `<img class="slot-box-img" src="${pThumb}" alt="${escapeHtml(pDn.primary)}" />` : ''}
           <div class="slot-box-actions">
             <button class="btn-primary-sm" data-customize="${pDef.id}">⚙ PERSONALIZAR</button>
           </div>
@@ -109,8 +119,8 @@ export function renderArmory(container, actions) {
 
         <div class="slot-box ${activeSlot === 'secondary' ? 'active' : ''}" data-slot="secondary">
           <div class="slot-box-kicker">SECUNDARIO</div>
-          <div class="slot-box-name">${sDef.name}</div>
-          ${sThumb ? `<img class="slot-box-img" src="${sThumb}" alt="${sDef.name}" />` : ''}
+          <div class="slot-box-name">${escapeHtml(sDn.primary)}${sDn.hasCustom ? `<span class="w-official-tag">${escapeHtml(sDn.official)}</span>` : ''}</div>
+          ${sThumb ? `<img class="slot-box-img" src="${sThumb}" alt="${escapeHtml(sDn.primary)}" />` : ''}
           <div class="slot-box-actions">
             <button class="btn-primary-sm" data-customize="${sDef.id}">⚙ PERSONALIZAR</button>
           </div>
@@ -118,8 +128,8 @@ export function renderArmory(container, actions) {
 
         <div class="slot-box ${activeSlot === 'melee' ? 'active' : ''}" data-slot="melee">
           <div class="slot-box-kicker">CUERPO A CUERPO</div>
-          <div class="slot-box-name">${mDef.name}</div>
-          ${mThumb ? `<img class="slot-box-img" src="${mThumb}" alt="${mDef.name}" />` : ''}
+          <div class="slot-box-name">${escapeHtml(mDn.primary)}${mDn.hasCustom ? `<span class="w-official-tag">${escapeHtml(mDn.official)}</span>` : ''}</div>
+          ${mThumb ? `<img class="slot-box-img" src="${mThumb}" alt="${escapeHtml(mDn.primary)}" />` : ''}
           <div class="slot-box-actions">
             <button class="btn-primary-sm" data-customize="${mDef.id}">⚙ PINTURA</button>
           </div>

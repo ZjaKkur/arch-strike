@@ -1529,19 +1529,1076 @@ async function buildStage2MapPropsGlbs() {
   });
 }
 
+// =========================================================================
+// 8. STAGE 3 — ALL FIREARM FAMILIES (13 new modular GLB chassis)
+// =========================================================================
+async function buildStage3WeaponFamiliesGlbs() {
+  const mRec = makeMat('mat_receiver', '#3a414d', 0.56, 0.34);
+  const mBar = makeMat('mat_barrel', '#282d36', 0.42, 0.68);
+  const mStk = makeMat('mat_stock', '#323842', 0.62, 0.24);
+  const mMag = makeMat('mat_mag', '#2c323b', 0.52, 0.45);
+  const mDark = makeMat('mat_darkmetal', '#20252d', 0.38, 0.72);
+
+  const makeWeapon = async (id, fileBase, budgetMaxTris, fn) => {
+    const r = new THREE.Group();
+    r.name = `Weapon_${fileBase}`;
+    fn(r);
+    await exportGlb(id, `weapons/${fileBase}.glb`, r, {
+      category: 'weapon',
+      extra: { budgetMaxKB: 600, budgetMaxTris },
+    });
+  };
+
+  // Helper to add a standard top Picatinny rail
+  const addRail = (arr, w, h, z0, z1, y, step = 0.028) => {
+    addB(arr, w, h, Math.abs(z1 - z0), 0, y, (z0 + z1) * 0.5);
+    for (let z = Math.min(z0, z1) + 0.014; z <= Math.max(z0, z1) - 0.012; z += step) {
+      addB(arr, w + 0.002, 0.005, 0.013, 0, y + h * 0.5 + 0.0025, z);
+    }
+  };
+
+  // 1) SCAR / Battle Rifle / DMR (chunky monolithic upper, side vents, folding hooded sight)
+  await makeWeapon('weapon_scar_dmr', 'scar_dmr', 3500, (r) => {
+    const gRec = [], gStk = [], gDark = [], gBolt = [], gBar = [], gRear = [], gFront = [];
+    // Tall monolithic extruded upper + lower + flared magwell
+    addB(gRec, 0.062, 0.062, 0.46, 0, 0.019, -0.075);
+    addB(gRec, 0.052, 0.016, 0.45, 0, 0.050, -0.075);
+    addB(gRec, 0.050, 0.036, 0.25, 0, -0.022, 0.018);
+    addB(gRec, 0.056, 0.048, 0.095, 0, -0.024, -0.068);
+    addB(gDark, 0.060, 0.012, 0.100, 0, -0.046, -0.068);
+    // Side vent cooling slots & side rails
+    for (let z = -0.27; z <= -0.15; z += 0.04) {
+      addB(gDark, 0.066, 0.014, 0.020, 0, 0.022, z);
+    }
+    addB(gDark, 0.008, 0.014, 0.16, 0.034, 0.008, -0.215);
+    addB(gDark, 0.008, 0.014, 0.16, -0.034, 0.008, -0.215);
+    addB(gDark, 0.030, 0.009, 0.21, 0, -0.016, -0.215);
+    addB(gDark, 0.006, 0.022, 0.074, 0.033, 0.018, -0.018); // Ejection port
+    addRail(gDark, 0.034, 0.009, -0.30, 0.14, 0.060);
+    // Grip & trigger guard
+    addB(gStk, 0.034, 0.124, 0.050, 0, -0.086, 0.100, -0.27);
+    addB(gDark, 0.012, 0.006, 0.058, 0, -0.048, 0.034);
+    addB(gDark, 0.008, 0.022, 0.010, 0, -0.034, 0.046, -0.22);
+    // Rear stock hinge adapter
+    addB(gDark, 0.054, 0.076, 0.026, 0, 0.008, 0.158);
+    // Reciprocating side charging handle (animated)
+    addC(gBolt, 0.007, 0.007, 0.034, 8, -0.040, 0.030, -0.14, 0, 0, Math.PI / 2);
+    addB(gBolt, 0.008, 0.016, 0.064, 0.032, 0.018, -0.018);
+    // Heavy barrel + gas regulator block
+    addC(gBar, 0.0125, 0.014, 0.34, 12, 0, 0.016, -0.44);
+    addB(gBar, 0.028, 0.040, 0.048, 0, 0.026, -0.325);
+    // Aligned iron sights (y = 0.090)
+    addB(gRear, 0.032, 0.010, 0.026, 0, 0.070, 0.115);
+    addB(gRear, 0.006, 0.026, 0.012, -0.011, 0.086, 0.115);
+    addB(gRear, 0.006, 0.026, 0.012, 0.011, 0.086, 0.115);
+    addB(gRear, 0.028, 0.006, 0.012, 0, 0.100, 0.115);
+    addB(gFront, 0.028, 0.010, 0.022, 0, 0.068, -0.31);
+    addB(gFront, 0.005, 0.030, 0.012, -0.011, 0.086, -0.31);
+    addB(gFront, 0.005, 0.030, 0.012, 0.011, 0.086, -0.31);
+    addB(gFront, 0.004, 0.020, 0.005, 0, 0.080, -0.31);
+
+    r.add(
+      partMesh('mesh_receiver', gRec, mRec),
+      partMesh('mesh_stock_grip', gStk, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_bolt', gBolt, mMag),
+      partMesh('part_barrel_assembly', gBar, mBar),
+      partMesh('part_iron_rear', gRear, mDark),
+      partMesh('part_iron_front', gFront, mDark)
+    );
+    addSocket(r, 'socket_optic', 0, 0.065, 0.015);
+    addSocket(r, 'socket_muzzle', 0, 0.016, -0.61);
+    addSocket(r, 'socket_underbarrel', 0, -0.020, -0.225);
+    addSocket(r, 'socket_laser', 0.035, 0.012, -0.245);
+    addSocket(r, 'socket_mag', 0, -0.024, -0.068);
+    addSocket(r, 'socket_stock', 0, 0.010, 0.165);
+    addSocket(r, 'socket_charm', -0.036, 0.004, -0.010);
+    addSocket(r, 'grip_left', -0.016, -0.028, -0.24);
+    addSocket(r, 'grip_right', 0.0, -0.064, 0.105);
+    addSocket(r, 'eye_point', 0, 0.090, 0.175);
+    addSocket(r, 'muzzle_point', 0, 0.016, -0.625);
+    addSocket(r, 'eject_point', 0.038, 0.018, -0.018);
+  });
+
+  // 2) AK / Eastern Assault (stamped receiver, ribbed dust cover, wood/poly handguard, elevated gas tube)
+  await makeWeapon('weapon_ak', 'ak', 3500, (r) => {
+    const gRec = [], gStk = [], gDark = [], gBolt = [], gBar = [], gRear = [], gFront = [];
+    // Stamped receiver + ribbed dust cover
+    addB(gRec, 0.048, 0.056, 0.285, 0, -0.004, 0.005);
+    addB(gRec, 0.044, 0.020, 0.255, 0, 0.030, 0.020);
+    for (let z = -0.08; z <= 0.11; z += 0.038) {
+      addB(gDark, 0.046, 0.008, 0.012, 0, 0.040, z);
+    }
+    // Lower/upper wood or polymer handguard (mat_stock so AKM shows iconic wood!)
+    addB(gStk, 0.044, 0.034, 0.185, 0, -0.010, -0.228);
+    addB(gStk, 0.034, 0.022, 0.155, 0, 0.028, -0.215);
+    addB(gDark, 0.048, 0.054, 0.016, 0, 0.008, -0.320); // Retainer cap
+    addB(gDark, 0.046, 0.040, 0.028, 0, 0.018, -0.145); // Rear sight block
+    // Classic angled pistol grip + steel trigger guard
+    addB(gStk, 0.031, 0.122, 0.046, 0, -0.084, 0.100, -0.32);
+    addB(gDark, 0.012, 0.006, 0.058, 0, -0.052, 0.036);
+    addB(gDark, 0.008, 0.022, 0.009, 0, -0.038, 0.048, -0.22);
+    // Low-profile side dovetail optic rail
+    addRail(gDark, 0.030, 0.007, -0.10, 0.12, 0.046);
+    // Right-side AK bolt carrier & curved charging handle
+    addB(gBolt, 0.010, 0.020, 0.095, 0.026, 0.016, -0.025);
+    addC(gBolt, 0.006, 0.007, 0.030, 8, 0.040, 0.016, -0.045, 0, 0, Math.PI / 2);
+    // Barrel + angled gas block + cleaning rod
+    addC(gBar, 0.010, 0.012, 0.30, 12, 0, 0.002, -0.455);
+    addC(gBar, 0.009, 0.009, 0.14, 10, 0, 0.028, -0.35);
+    addB(gBar, 0.022, 0.042, 0.028, 0, 0.016, -0.41, 0.35);
+    addC(gBar, 0.003, 0.003, 0.25, 6, 0, -0.014, -0.425);
+    // Tangent rear sight + hooded front sight (aligned y = 0.068)
+    addB(gRear, 0.026, 0.014, 0.028, 0, 0.054, -0.13);
+    addB(gRear, 0.006, 0.014, 0.012, -0.009, 0.066, -0.13);
+    addB(gRear, 0.006, 0.014, 0.012, 0.009, 0.066, -0.13);
+    addB(gFront, 0.020, 0.034, 0.020, 0, 0.024, -0.56);
+    addB(gFront, 0.005, 0.034, 0.012, -0.011, 0.056, -0.56);
+    addB(gFront, 0.005, 0.034, 0.012, 0.011, 0.056, -0.56);
+    addB(gFront, 0.024, 0.005, 0.012, 0, 0.073, -0.56);
+    addB(gFront, 0.004, 0.024, 0.005, 0, 0.056, -0.56);
+
+    r.add(
+      partMesh('mesh_receiver', gRec, mRec),
+      partMesh('mesh_stock_grip', gStk, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_bolt', gBolt, mMag),
+      partMesh('part_barrel_assembly', gBar, mBar),
+      partMesh('part_iron_rear', gRear, mDark),
+      partMesh('part_iron_front', gFront, mDark)
+    );
+    addSocket(r, 'socket_optic', 0, 0.050, 0.01);
+    addSocket(r, 'socket_muzzle', 0, 0.002, -0.605);
+    addSocket(r, 'socket_underbarrel', 0, -0.028, -0.23);
+    addSocket(r, 'socket_laser', 0.026, 0.004, -0.27);
+    addSocket(r, 'socket_mag', 0, -0.030, -0.072);
+    addSocket(r, 'socket_stock', 0, -0.004, 0.148);
+    addSocket(r, 'socket_charm', -0.028, 0.002, -0.02);
+    addSocket(r, 'grip_left', -0.014, -0.032, -0.235);
+    addSocket(r, 'grip_right', 0.0, -0.064, 0.105);
+    addSocket(r, 'eye_point', 0, 0.068, 0.165);
+    addSocket(r, 'muzzle_point', 0, 0.002, -0.62);
+    addSocket(r, 'eject_point', 0.032, 0.018, -0.022);
+  });
+
+  // 3) Bullpup (FAMAS / AUG: rear mag behind grip, integrated buttstock shell)
+  await makeWeapon('weapon_bullpup', 'bullpup', 3500, (r) => {
+    const gRec = [], gStk = [], gDark = [], gBolt = [], gBar = [], gRear = [], gFront = [];
+    // Contoured bullpup shell extending back into buttpad
+    addB(gRec, 0.056, 0.078, 0.50, 0, -0.004, 0.065);
+    addB(gStk, 0.058, 0.118, 0.175, 0, -0.022, 0.255); // Integrated rear buttstock body
+    addB(gDark, 0.060, 0.124, 0.020, 0, -0.024, 0.348); // Buttpad
+    // Forward grip & enclosed knuckle guard
+    addB(gStk, 0.032, 0.122, 0.048, 0, -0.086, -0.040, -0.24);
+    addB(gDark, 0.016, 0.008, 0.095, 0, -0.052, -0.100);
+    addB(gDark, 0.012, 0.054, 0.014, 0, -0.026, -0.145, 0.2);
+    // Raised optic rail bridge
+    addB(gRec, 0.034, 0.024, 0.29, 0, 0.046, -0.035);
+    addRail(gDark, 0.034, 0.008, -0.18, 0.11, 0.061);
+    // Rear magwell flare behind trigger hand
+    addB(gDark, 0.058, 0.024, 0.078, 0, -0.040, 0.145);
+    // Forward charging handle
+    addC(gBolt, 0.008, 0.008, 0.036, 8, -0.036, 0.030, -0.125, 0, 0, Math.PI / 2);
+    // Long inner barrel protruding forward
+    addC(gBar, 0.010, 0.012, 0.28, 12, 0, 0.018, -0.32);
+    addC(gBar, 0.015, 0.015, 0.024, 10, 0, 0.018, -0.26);
+    // Backup iron sights (y = 0.090)
+    addB(gRear, 0.028, 0.012, 0.022, 0, 0.072, 0.08);
+    addB(gRear, 0.005, 0.024, 0.012, -0.010, 0.086, 0.08);
+    addB(gRear, 0.005, 0.024, 0.012, 0.010, 0.086, 0.08);
+    addB(gFront, 0.024, 0.012, 0.018, 0, 0.070, -0.16);
+    addB(gFront, 0.005, 0.026, 0.010, -0.010, 0.086, -0.16);
+    addB(gFront, 0.005, 0.026, 0.010, 0.010, 0.086, -0.16);
+    addB(gFront, 0.004, 0.020, 0.005, 0, 0.080, -0.16);
+
+    r.add(
+      partMesh('mesh_receiver', gRec, mRec),
+      partMesh('mesh_stock_grip', gStk, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_bolt', gBolt, mMag),
+      partMesh('part_barrel_assembly', gBar, mBar),
+      partMesh('part_iron_rear', gRear, mDark),
+      partMesh('part_iron_front', gFront, mDark)
+    );
+    addSocket(r, 'socket_optic', 0, 0.066, -0.035);
+    addSocket(r, 'socket_muzzle', 0, 0.018, -0.46);
+    addSocket(r, 'socket_underbarrel', 0, -0.044, -0.175);
+    addSocket(r, 'socket_laser', 0.032, 0.014, -0.155);
+    addSocket(r, 'socket_mag', 0, -0.036, 0.145);
+    addSocket(r, 'socket_stock', 0, 0.0, 0.34);
+    addSocket(r, 'socket_charm', -0.032, 0.008, -0.015);
+    addSocket(r, 'grip_left', -0.015, -0.048, -0.175);
+    addSocket(r, 'grip_right', 0.0, -0.064, -0.032);
+    addSocket(r, 'eye_point', 0, 0.090, 0.165);
+    addSocket(r, 'muzzle_point', 0, 0.018, -0.475);
+    addSocket(r, 'eject_point', 0.034, 0.016, 0.165);
+  });
+
+  // 4) P90 (futuristic thumbhole polymer shell + horizontal top magazine slot)
+  await makeWeapon('weapon_p90', 'p90', 3500, (r) => {
+    const gRec = [], gStk = [], gDark = [], gBolt = [], gBar = [], gRear = [], gFront = [];
+    // Ergonomic sculpted P90 body
+    addB(gRec, 0.054, 0.088, 0.44, 0, -0.008, 0.045);
+    addB(gStk, 0.056, 0.118, 0.145, 0, -0.022, 0.22); // Rear buttstock
+    addB(gDark, 0.058, 0.122, 0.018, 0, -0.022, 0.298);
+    // Forward angled vertical grip loop
+    addB(gStk, 0.036, 0.086, 0.042, 0, -0.068, -0.145, 0.22);
+    addB(gStk, 0.034, 0.090, 0.044, 0, -0.072, -0.022, -0.22);
+    addB(gDark, 0.030, 0.014, 0.130, 0, -0.104, -0.085);
+    // Raised optic bridge ahead of top magazine
+    addB(gDark, 0.036, 0.036, 0.105, 0, 0.050, -0.105);
+    addRail(gDark, 0.032, 0.008, -0.16, -0.05, 0.071);
+    // Charging slide handle (left/right)
+    addB(gBolt, 0.066, 0.014, 0.026, 0, 0.004, -0.135);
+    // Compact shrouded muzzle
+    addC(gBar, 0.010, 0.012, 0.09, 12, 0, 0.012, -0.215);
+    // Low integrated ring iron sights (y = 0.096)
+    addB(gRear, 0.024, 0.012, 0.016, 0, 0.080, -0.06);
+    addB(gRear, 0.005, 0.020, 0.010, -0.009, 0.094, -0.06);
+    addB(gRear, 0.005, 0.020, 0.010, 0.009, 0.094, -0.06);
+    addB(gFront, 0.004, 0.020, 0.005, 0, 0.090, -0.145);
+
+    r.add(
+      partMesh('mesh_receiver', gRec, mRec),
+      partMesh('mesh_stock_grip', gStk, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_bolt', gBolt, mMag),
+      partMesh('part_barrel_assembly', gBar, mBar),
+      partMesh('part_iron_rear', gRear, mDark),
+      partMesh('part_iron_front', gFront, mDark)
+    );
+    addSocket(r, 'socket_optic', 0, 0.075, -0.105);
+    addSocket(r, 'socket_muzzle', 0, 0.012, -0.26);
+    addSocket(r, 'socket_underbarrel', 0, -0.056, -0.165);
+    addSocket(r, 'socket_laser', 0.030, 0.044, -0.115);
+    addSocket(r, 'socket_mag', 0, 0.042, 0.085); // Horizontal top mag recess!
+    addSocket(r, 'socket_stock', 0, -0.01, 0.295);
+    addSocket(r, 'socket_charm', -0.030, 0.008, -0.02);
+    addSocket(r, 'grip_left', -0.014, -0.064, -0.145);
+    addSocket(r, 'grip_right', 0.0, -0.064, -0.022);
+    addSocket(r, 'eye_point', 0, 0.096, 0.14);
+    addSocket(r, 'muzzle_point', 0, 0.012, -0.275);
+    addSocket(r, 'eject_point', 0.0, -0.056, 0.155);
+  });
+
+  // 5) SMG (MP5 / MP7 / MPX / UMP-45: sleek tubular upper, cocking tube, HK hooded front sight)
+  await makeWeapon('weapon_smg', 'smg', 3500, (r) => {
+    const gRec = [], gStk = [], gDark = [], gBolt = [], gBar = [], gRear = [], gFront = [];
+    // Compact faceted upper + cylindrical cocking tube
+    addB(gRec, 0.044, 0.050, 0.255, 0, 0.008, -0.005);
+    addC(gRec, 0.015, 0.015, 0.175, 10, 0, 0.026, -0.205);
+    // Angled polymer handguard
+    addB(gStk, 0.046, 0.044, 0.155, 0, -0.006, -0.195);
+    addB(gDark, 0.048, 0.010, 0.140, 0, -0.028, -0.195);
+    // Lower trigger housing & magwell
+    addB(gDark, 0.042, 0.030, 0.185, 0, -0.022, 0.018);
+    addB(gStk, 0.031, 0.118, 0.046, 0, -0.082, 0.092, -0.28);
+    addB(gDark, 0.012, 0.006, 0.052, 0, -0.046, 0.030);
+    // Top low rail
+    addRail(gDark, 0.030, 0.008, -0.12, 0.10, 0.038);
+    // Left-side cocking handle
+    addC(gBolt, 0.006, 0.006, 0.028, 8, -0.024, 0.028, -0.245, 0, 0, Math.PI / 2);
+    // Short SMG barrel
+    addC(gBar, 0.0095, 0.011, 0.16, 12, 0, 0.008, -0.31);
+    // Rear diopter drum + hooded HK circular front sight (y = 0.068)
+    addC(gRear, 0.012, 0.012, 0.016, 10, 0, 0.054, 0.095, 0, 0, 0);
+    addB(gRear, 0.024, 0.008, 0.020, 0, 0.046, 0.095);
+    gFront.push(normalizeGeo(new THREE.TorusGeometry(0.015, 0.0032, 6, 14), makeTransform(0, 0.068, -0.295)));
+    addB(gFront, 0.004, 0.018, 0.005, 0, 0.060, -0.295);
+
+    r.add(
+      partMesh('mesh_receiver', gRec, mRec),
+      partMesh('mesh_stock_grip', gStk, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_bolt', gBolt, mMag),
+      partMesh('part_barrel_assembly', gBar, mBar),
+      partMesh('part_iron_rear', gRear, mDark),
+      partMesh('part_iron_front', gFront, mDark)
+    );
+    addSocket(r, 'socket_optic', 0, 0.042, 0.01);
+    addSocket(r, 'socket_muzzle', 0, 0.008, -0.39);
+    addSocket(r, 'socket_underbarrel', 0, -0.030, -0.195);
+    addSocket(r, 'socket_laser', 0.026, 0.004, -0.205);
+    addSocket(r, 'socket_mag', 0, -0.026, -0.072);
+    addSocket(r, 'socket_stock', 0, 0.006, 0.125);
+    addSocket(r, 'socket_charm', -0.026, 0.004, -0.01);
+    addSocket(r, 'grip_left', -0.014, -0.032, -0.20);
+    addSocket(r, 'grip_right', 0.0, -0.062, 0.098);
+    addSocket(r, 'eye_point', 0, 0.068, 0.15);
+    addSocket(r, 'muzzle_point', 0, 0.008, -0.405);
+    addSocket(r, 'eject_point', 0.028, 0.012, -0.01);
+  });
+
+  // 6) Vector .45 (distinctive downward Super-V delayed blowback housing)
+  await makeWeapon('weapon_smg_vector', 'smg_vector', 3500, (r) => {
+    const gRec = [], gStk = [], gDark = [], gBolt = [], gBar = [], gRear = [], gFront = [];
+    // Boxy low-bore upper + iconic angled Super-V recoil housing
+    addB(gRec, 0.052, 0.046, 0.34, 0, 0.016, -0.045);
+    addB(gRec, 0.048, 0.125, 0.096, 0, -0.058, -0.115, 0.28); // Super-V downward slab
+    addB(gDark, 0.050, 0.016, 0.088, 0, -0.112, -0.132, 0.28);
+    // High-mounted pistol grip & bridge
+    addB(gStk, 0.032, 0.118, 0.048, 0, -0.072, 0.082, -0.26);
+    addB(gDark, 0.012, 0.006, 0.064, 0, -0.036, 0.016);
+    // Long continuous top rail
+    addRail(gDark, 0.034, 0.009, -0.21, 0.12, 0.044);
+    addB(gBolt, 0.012, 0.014, 0.034, -0.030, 0.016, -0.105);
+    // Low-axis barrel flush ahead of Super-V block
+    addC(gBar, 0.010, 0.012, 0.14, 12, 0, 0.010, -0.265);
+    // Backup flip sights (y = 0.075)
+    addB(gRear, 0.028, 0.010, 0.022, 0, 0.054, 0.095);
+    addB(gRear, 0.005, 0.024, 0.012, -0.010, 0.070, 0.095);
+    addB(gRear, 0.005, 0.024, 0.012, 0.010, 0.070, 0.095);
+    addB(gFront, 0.026, 0.010, 0.020, 0, 0.054, -0.195);
+    addB(gFront, 0.005, 0.024, 0.010, -0.010, 0.070, -0.195);
+    addB(gFront, 0.005, 0.024, 0.010, 0.010, 0.070, -0.195);
+    addB(gFront, 0.004, 0.018, 0.005, 0, 0.066, -0.195);
+
+    r.add(
+      partMesh('mesh_receiver', gRec, mRec),
+      partMesh('mesh_stock_grip', gStk, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_bolt', gBolt, mMag),
+      partMesh('part_barrel_assembly', gBar, mBar),
+      partMesh('part_iron_rear', gRear, mDark),
+      partMesh('part_iron_front', gFront, mDark)
+    );
+    addSocket(r, 'socket_optic', 0, 0.048, -0.02);
+    addSocket(r, 'socket_muzzle', 0, 0.010, -0.335);
+    addSocket(r, 'socket_underbarrel', 0, -0.016, -0.205);
+    addSocket(r, 'socket_laser', 0.028, 0.014, -0.185);
+    addSocket(r, 'socket_mag', 0, -0.048, -0.088);
+    addSocket(r, 'socket_stock', 0, 0.016, 0.128);
+    addSocket(r, 'socket_charm', -0.030, 0.008, -0.015);
+    addSocket(r, 'grip_left', -0.014, -0.068, -0.14);
+    addSocket(r, 'grip_right', 0.0, -0.056, 0.086);
+    addSocket(r, 'eye_point', 0, 0.075, 0.155);
+    addSocket(r, 'muzzle_point', 0, 0.010, -0.35);
+    addSocket(r, 'eject_point', 0.030, 0.018, -0.04);
+  });
+
+  // 7) MAC-10 (compact boxy stamped machine pistol, grip-fed mag, top knob)
+  await makeWeapon('weapon_smg_mac10', 'smg_mac10', 2800, (r) => {
+    const gRec = [], gStk = [], gDark = [], gBolt = [], gBar = [], gRear = [], gFront = [];
+    addB(gRec, 0.046, 0.058, 0.215, 0, 0.008, -0.01);
+    addB(gStk, 0.034, 0.122, 0.048, 0, -0.074, 0.042, -0.08);
+    addB(gDark, 0.012, 0.006, 0.054, 0, -0.038, -0.018);
+    addB(gDark, 0.008, 0.022, 0.008, 0, -0.024, -0.006, -0.16);
+    // Top slotted charging knob
+    addC(gBolt, 0.011, 0.011, 0.022, 10, 0, 0.048, -0.035, 0, 0, 0);
+    // Threaded thick barrel stub
+    addC(gBar, 0.012, 0.012, 0.095, 12, 0, 0.010, -0.165);
+    // Simple stamped sights (y = 0.052)
+    addB(gRear, 0.026, 0.018, 0.008, 0, 0.046, 0.085);
+    addB(gFront, 0.006, 0.016, 0.012, 0, 0.045, -0.105);
+
+    r.add(
+      partMesh('mesh_receiver', gRec, mRec),
+      partMesh('mesh_stock_grip', gStk, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_bolt', gBolt, mMag),
+      partMesh('part_barrel_assembly', gBar, mBar),
+      partMesh('part_iron_rear', gRear, mDark),
+      partMesh('part_iron_front', gFront, mDark)
+    );
+    addSocket(r, 'socket_optic', 0, 0.039, 0.02);
+    addSocket(r, 'socket_muzzle', 0, 0.010, -0.212);
+    addSocket(r, 'socket_underbarrel', 0, -0.024, -0.095);
+    addSocket(r, 'socket_laser', 0.025, 0.006, -0.09);
+    addSocket(r, 'socket_mag', 0, -0.056, 0.046);
+    addSocket(r, 'socket_stock', 0, 0.006, 0.100);
+    addSocket(r, 'socket_charm', -0.026, 0.006, 0.01);
+    addSocket(r, 'grip_left', -0.018, -0.082, 0.028);
+    addSocket(r, 'grip_right', 0.006, -0.068, 0.048);
+    addSocket(r, 'eye_point', 0, 0.052, 0.14);
+    addSocket(r, 'muzzle_point', 0, 0.010, -0.225);
+    addSocket(r, 'eject_point', 0.026, 0.018, -0.015);
+  });
+
+  // 8) Sniper (long precision chassis, cylindrical bolt + angled handle knob, heavy fluted barrel)
+  await makeWeapon('weapon_sniper', 'sniper', 3500, (r) => {
+    const gRec = [], gStk = [], gDark = [], gBolt = [], gBar = [], gRear = [], gFront = [];
+    // Chassis body + long precision forend
+    addB(gRec, 0.050, 0.056, 0.30, 0, 0.004, 0.01);
+    addB(gRec, 0.048, 0.044, 0.34, 0, -0.004, -0.295);
+    addB(gDark, 0.052, 0.012, 0.32, 0, -0.028, -0.295); // Arca/bipod bottom rail
+    for (let z = -0.41; z <= -0.19; z += 0.055) {
+      addB(gDark, 0.052, 0.014, 0.026, 0, 0.004, z);
+    }
+    // Raised scope rail
+    addRail(gDark, 0.032, 0.012, -0.18, 0.14, 0.042);
+    // Ergonomic precision pistol grip
+    addB(gStk, 0.034, 0.126, 0.052, 0, -0.082, 0.118, -0.22);
+    addB(gDark, 0.012, 0.006, 0.062, 0, -0.046, 0.046);
+    // Bolt action cylinder + angled lever handle + round knob (animated!)
+    addC(gBolt, 0.013, 0.013, 0.165, 10, 0, 0.016, 0.04);
+    addC(gBolt, 0.006, 0.006, 0.052, 8, 0.028, 0.006, 0.098, 0, 0, 1.05);
+    gBolt.push(normalizeGeo(new THREE.SphereGeometry(0.013, 8, 8), makeTransform(0.050, -0.004, 0.098)));
+    // Heavy free-floating precision barrel
+    addC(gBar, 0.0125, 0.016, 0.54, 14, 0, 0.016, -0.49);
+    addC(gBar, 0.019, 0.019, 0.032, 12, 0, 0.016, -0.25); // Barrel nut
+    // Low flip backup irons (y = 0.072)
+    addB(gRear, 0.028, 0.010, 0.022, 0, 0.054, 0.115);
+    addB(gRear, 0.005, 0.022, 0.012, -0.010, 0.068, 0.115);
+    addB(gRear, 0.005, 0.022, 0.012, 0.010, 0.068, 0.115);
+    addB(gFront, 0.022, 0.010, 0.018, 0, 0.052, -0.44);
+    addB(gFront, 0.004, 0.022, 0.005, 0, 0.065, -0.44);
+
+    r.add(
+      partMesh('mesh_receiver', gRec, mRec),
+      partMesh('mesh_stock_grip', gStk, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_bolt', gBolt, mMag),
+      partMesh('part_barrel_assembly', gBar, mBar),
+      partMesh('part_iron_rear', gRear, mDark),
+      partMesh('part_iron_front', gFront, mDark)
+    );
+    addSocket(r, 'socket_optic', 0, 0.050, -0.01);
+    addSocket(r, 'socket_muzzle', 0, 0.016, -0.76);
+    addSocket(r, 'socket_underbarrel', 0, -0.034, -0.39);
+    addSocket(r, 'socket_laser', 0.029, 0.008, -0.35);
+    addSocket(r, 'socket_mag', 0, -0.026, -0.055);
+    addSocket(r, 'socket_stock', 0, 0.002, 0.162);
+    addSocket(r, 'socket_charm', -0.030, 0.006, 0.01);
+    addSocket(r, 'grip_left', -0.016, -0.032, -0.28);
+    addSocket(r, 'grip_right', 0.0, -0.064, 0.122);
+    addSocket(r, 'eye_point', 0, 0.072, 0.185);
+    addSocket(r, 'muzzle_point', 0, 0.016, -0.78);
+    addSocket(r, 'eject_point', 0.032, 0.020, 0.01);
+  });
+
+  // 9) Shotgun Pump/Auto (R870, BM4, SPAS-12, AA-12: mag tube + animated ribbed pump forend!)
+  await makeWeapon('weapon_shotgun_pump', 'shotgun_pump', 3500, (r) => {
+    const gRec = [], gStk = [], gDark = [], gBolt = [], gBar = [], gPump = [], gRear = [], gFront = [];
+    // Smooth combat shotgun receiver
+    addB(gRec, 0.054, 0.064, 0.28, 0, 0.004, 0.0);
+    addB(gRec, 0.048, 0.014, 0.27, 0, 0.036, 0.0);
+    addRail(gDark, 0.032, 0.008, -0.13, 0.12, 0.044);
+    // Pistol grip / stock wrist
+    addB(gStk, 0.034, 0.118, 0.052, 0, -0.074, 0.122, -0.34);
+    addB(gDark, 0.012, 0.006, 0.058, 0, -0.042, 0.054);
+    // Bolt face visible in right ejection port
+    addB(gBolt, 0.008, 0.020, 0.088, 0.028, 0.012, -0.01);
+    // Upper 12-gauge barrel + lower tubular magazine + barrel clamp
+    addC(gBar, 0.0135, 0.0145, 0.49, 12, 0, 0.020, -0.385);
+    addC(gDark, 0.012, 0.012, 0.43, 12, 0, -0.014, -0.355);
+    addB(gDark, 0.028, 0.048, 0.018, 0, 0.004, -0.52);
+    // Dedicated animated ribbed pump forend!
+    addC(gPump, 0.025, 0.027, 0.185, 10, 0, -0.016, -0.265);
+    for (let z = -0.33; z <= -0.19; z += 0.026) {
+      addC(gPump, 0.029, 0.029, 0.008, 10, 0, -0.016, z);
+    }
+    // Ghost-ring rear sight + bright ramp bead front (y = 0.068)
+    addB(gRear, 0.026, 0.010, 0.020, 0, 0.050, 0.10);
+    gRear.push(normalizeGeo(new THREE.TorusGeometry(0.012, 0.003, 6, 12), makeTransform(0, 0.066, 0.10)));
+    addB(gFront, 0.012, 0.032, 0.016, 0, 0.044, -0.56);
+    addB(gFront, 0.005, 0.016, 0.006, 0, 0.064, -0.56);
+
+    r.add(
+      partMesh('mesh_receiver', gRec, mRec),
+      partMesh('mesh_stock_grip', gStk, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_bolt', gBolt, mMag),
+      partMesh('part_barrel_assembly', gBar, mBar),
+      partMesh('part_pump', gPump, mStk),
+      partMesh('part_iron_rear', gRear, mDark),
+      partMesh('part_iron_front', gFront, mDark)
+    );
+    addSocket(r, 'socket_optic', 0, 0.048, 0.005);
+    addSocket(r, 'socket_muzzle', 0, 0.020, -0.63);
+    addSocket(r, 'socket_underbarrel', 0, -0.042, -0.265);
+    addSocket(r, 'socket_laser', 0.028, 0.006, -0.34);
+    addSocket(r, 'socket_mag', 0, -0.026, -0.072);
+    addSocket(r, 'socket_stock', 0, -0.008, 0.145);
+    addSocket(r, 'socket_charm', -0.030, 0.004, 0.0);
+    addSocket(r, 'grip_left', -0.014, -0.036, -0.265);
+    addSocket(r, 'grip_right', 0.0, -0.056, 0.118);
+    addSocket(r, 'eye_point', 0, 0.068, 0.17);
+    addSocket(r, 'muzzle_point', 0, 0.020, -0.645);
+    addSocket(r, 'eject_point', 0.032, 0.014, -0.01);
+  });
+
+  // 10) Double-barrel break-action shotgun (DBS-12 & Shorty-12)
+  await makeWeapon('weapon_shotgun_double', 'shotgun_double', 2800, (r) => {
+    const gRec = [], gStk = [], gFore = [], gDark = [], gBar = [], gRear = [], gFront = [];
+    // Breech block + break lever + stationary grip tang
+    addB(gRec, 0.062, 0.054, 0.165, 0, -0.002, 0.015);
+    addB(gDark, 0.012, 0.010, 0.058, 0, 0.030, 0.072, -0.1);
+    addB(gStk, 0.036, 0.116, 0.050, 0, -0.064, 0.105, -0.42);
+    addB(gDark, 0.014, 0.006, 0.062, 0, -0.040, 0.042);
+
+    // Hinged break-action assembly pivoted at breech hinge (0, -0.008, -0.065)
+    const breakGroup = new THREE.Group();
+    breakGroup.name = 'part_barrel_break';
+    breakGroup.position.set(0, -0.008, -0.065);
+    // Twin side-by-side barrels (0.50m forward from hinge)
+    addC(gBar, 0.015, 0.0155, 0.50, 12, -0.016, 0.022, -0.25);
+    addC(gBar, 0.015, 0.0155, 0.50, 12, 0.016, 0.022, -0.25);
+    addB(gBar, 0.014, 0.012, 0.50, 0, 0.033, -0.25); // Center ventilated rib
+    addB(gFore, 0.056, 0.032, 0.215, 0, -0.002, -0.112); // Wood forend (swings with barrels)
+    addB(gFront, 0.007, 0.014, 0.007, 0, 0.045, -0.485); // Brass bead
+    addB(gRear, 0.024, 0.012, 0.016, 0, 0.036, 0.055);
+    const barMesh = partMesh('part_barrel_assembly', gBar, mBar);
+    breakGroup.add(barMesh, partMesh('mesh_forend', gFore, mStk), partMesh('part_iron_front', gFront, mDark));
+    addSocket(breakGroup, 'socket_muzzle', 0, 0.022, -0.50);
+    addSocket(breakGroup, 'muzzle_point', 0, 0.022, -0.52);
+
+    r.add(
+      partMesh('mesh_receiver', gRec, mRec),
+      partMesh('mesh_stock_grip', gStk, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_iron_rear', gRear, mDark),
+      breakGroup
+    );
+    addSocket(r, 'socket_optic', 0, 0.028, 0.01);
+    addSocket(r, 'socket_underbarrel', 0, -0.028, -0.185);
+    addSocket(r, 'socket_laser', 0.034, 0.006, -0.16);
+    addSocket(r, 'socket_mag', 0, -0.02, -0.05);
+    addSocket(r, 'socket_stock', 0, -0.012, 0.132);
+    addSocket(r, 'socket_charm', -0.034, 0.002, 0.01);
+    addSocket(r, 'grip_left', -0.016, -0.026, -0.20);
+    addSocket(r, 'grip_right', 0.0, -0.052, 0.105);
+    addSocket(r, 'eye_point', 0, 0.044, 0.145);
+    addSocket(r, 'eject_point', 0.0, 0.036, -0.05);
+  });
+
+  // 11) LMG (M249 / HAMR / MG36 / RPK-16: heavy receiver, hinged top feed cover, heat-shield shroud)
+  await makeWeapon('weapon_lmg', 'lmg', 3500, (r) => {
+    const gRec = [], gStk = [], gDark = [], gBolt = [], gBar = [], gTop = [], gRear = [], gFront = [];
+    // Wide heavy receiver + carry bar
+    addB(gRec, 0.078, 0.076, 0.34, 0, 0.006, 0.005);
+    addB(gDark, 0.076, 0.018, 0.25, 0, -0.036, -0.265); // Lower handguard tray
+    addB(gRec, 0.068, 0.052, 0.22, 0, 0.016, -0.265); // Ventilated heat shield
+    for (let z = -0.35; z <= -0.18; z += 0.038) {
+      addB(gDark, 0.072, 0.016, 0.018, 0, 0.018, z);
+    }
+    // Carry handle angled off top right
+    addC(gDark, 0.008, 0.008, 0.11, 8, 0.042, 0.062, -0.245, Math.PI / 2, 0, 0);
+    addB(gDark, 0.010, 0.032, 0.016, 0.040, 0.046, -0.20);
+    // Pistol grip & heavy trigger guard
+    addB(gStk, 0.036, 0.126, 0.052, 0, -0.084, 0.115, -0.25);
+    addB(gDark, 0.014, 0.007, 0.062, 0, -0.050, 0.042);
+    // Side charging handle
+    addC(gBolt, 0.008, 0.008, 0.036, 8, 0.048, 0.010, 0.025, 0, 0, Math.PI / 2);
+    // Hinged top feed cover (pivoted at front hinge z = -0.125 so rotation.x opens lid upward!)
+    const topGroup = new THREE.Group();
+    topGroup.name = 'part_topcover';
+    topGroup.position.set(0, 0.044, -0.125);
+    addB(gTop, 0.074, 0.022, 0.27, 0, 0.010, 0.135);
+    addRail(gTop, 0.034, 0.009, 0.01, 0.26, 0.025);
+    topGroup.add(partMesh('mesh_topcover', gTop, mDark));
+    // Heavy quick-change barrel
+    addC(gBar, 0.013, 0.016, 0.34, 12, 0, 0.014, -0.49);
+    addC(gBar, 0.019, 0.019, 0.045, 10, 0, -0.012, -0.43); // Gas block
+    // Iron sights (y = 0.095)
+    addB(gRear, 0.034, 0.014, 0.024, 0, 0.082, 0.115);
+    addB(gRear, 0.006, 0.022, 0.012, -0.011, 0.094, 0.115);
+    addB(gRear, 0.006, 0.022, 0.012, 0.011, 0.094, 0.115);
+    addB(gFront, 0.028, 0.046, 0.020, 0, 0.056, -0.56);
+    addB(gFront, 0.005, 0.028, 0.010, -0.010, 0.092, -0.56);
+    addB(gFront, 0.005, 0.028, 0.010, 0.010, 0.092, -0.56);
+    addB(gFront, 0.004, 0.022, 0.005, 0, 0.086, -0.56);
+
+    r.add(
+      partMesh('mesh_receiver', gRec, mRec),
+      partMesh('mesh_stock_grip', gStk, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_bolt', gBolt, mMag),
+      topGroup,
+      partMesh('part_barrel_assembly', gBar, mBar),
+      partMesh('part_iron_rear', gRear, mDark),
+      partMesh('part_iron_front', gFront, mDark)
+    );
+    addSocket(r, 'socket_optic', 0, 0.074, 0.015);
+    addSocket(r, 'socket_muzzle', 0, 0.014, -0.66);
+    addSocket(r, 'socket_underbarrel', 0, -0.045, -0.285);
+    addSocket(r, 'socket_laser', 0.042, 0.014, -0.255);
+    addSocket(r, 'socket_mag', 0, -0.036, -0.048);
+    addSocket(r, 'socket_stock', 0, 0.004, 0.175);
+    addSocket(r, 'socket_charm', -0.042, 0.008, -0.01);
+    addSocket(r, 'grip_left', -0.016, -0.046, -0.265);
+    addSocket(r, 'grip_right', 0.0, -0.064, 0.118);
+    addSocket(r, 'eye_point', 0, 0.095, 0.185);
+    addSocket(r, 'muzzle_point', 0, 0.014, -0.678);
+    addSocket(r, 'eject_point', 0.044, 0.012, -0.02);
+  });
+
+  // 12) Heavy pistol (M1911 / Desert Eagle: thick beveled slide, exposed hammer)
+  await makeWeapon('weapon_pistol_heavy', 'pistol_heavy', 2200, (r) => {
+    const gFrame = [], gGrip = [], gDark = [], gSlide = [], gBar = [], gBolt = [], gRear = [], gFront = [];
+    addB(gFrame, 0.034, 0.024, 0.215, 0, -0.002, -0.025);
+    addB(gFrame, 0.028, 0.012, 0.056, 0, 0.008, 0.095, -0.22);
+    addB(gDark, 0.024, 0.008, 0.088, 0, -0.016, -0.095);
+    addB(gDark, 0.014, 0.006, 0.054, 0, -0.034, -0.005);
+    addB(gDark, 0.010, 0.026, 0.008, 0, -0.020, -0.030, 0.14);
+    addB(gDark, 0.008, 0.022, 0.008, 0, -0.018, 0.008, -0.24);
+    addB(gGrip, 0.033, 0.128, 0.052, 0, -0.066, 0.064, -0.28);
+    // Exposed spur hammer (seated flush inside rear slide/beavertail slot)
+    addB(gBolt, 0.012, 0.026, 0.014, 0, 0.026, 0.095, 0.45);
+    // Thick triangular-chamfer slide
+    addB(gSlide, 0.040, 0.034, 0.228, 0, 0.026, -0.012);
+    addB(gSlide, 0.028, 0.010, 0.222, 0, 0.043, -0.012);
+    for (let z = 0.055; z <= 0.092; z += 0.010) {
+      addB(gDark, 0.042, 0.026, 0.004, 0, 0.026, z);
+    }
+    addC(gBar, 0.010, 0.011, 0.16, 12, 0, 0.026, -0.142);
+    addB(gRear, 0.010, 0.014, 0.014, -0.011, 0.052, 0.088);
+    addB(gRear, 0.010, 0.014, 0.014, 0.011, 0.052, 0.088);
+    addB(gFront, 0.006, 0.014, 0.016, 0, 0.052, -0.112);
+
+    r.add(
+      partMesh('mesh_frame', gFrame, mRec),
+      partMesh('mesh_grip', gGrip, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_bolt', gBolt, mMag),
+      partMesh('part_slide', gSlide, mBar),
+      partMesh('part_barrel_assembly', gBar, mDark),
+      partMesh('part_iron_rear', gRear, mDark),
+      partMesh('part_iron_front', gFront, mDark)
+    );
+    addSocket(r, 'socket_optic', 0, 0.047, 0.02);
+    addSocket(r, 'socket_muzzle', 0, 0.026, -0.222);
+    addSocket(r, 'socket_underbarrel', 0, -0.018, -0.095);
+    addSocket(r, 'socket_laser', 0, -0.020, -0.105);
+    addSocket(r, 'socket_mag', 0, -0.032, 0.058);
+    addSocket(r, 'socket_stock', 0, -0.040, 0.105);
+    addSocket(r, 'socket_charm', -0.024, 0.008, 0.028);
+    addSocket(r, 'grip_left', -0.016, -0.094, 0.058);
+    addSocket(r, 'grip_right', 0.008, -0.082, 0.070);
+    addSocket(r, 'eye_point', 0, 0.056, 0.125);
+    addSocket(r, 'muzzle_point', 0, 0.026, -0.232);
+    addSocket(r, 'eject_point', 0.024, 0.030, -0.012);
+  });
+
+  // 13) Revolver (Python .357: sculpted solid frame, 6-chamber fluted cylinder, ventilated full-lug barrel!)
+  await makeWeapon('weapon_revolver', 'revolver', 2200, (r) => {
+    const gFrame = [], gGrip = [], gDark = [], gCyl = [], gBar = [], gBolt = [], gRear = [], gFront = [];
+    // Top strap + solid frame + bottom guard
+    addB(gFrame, 0.028, 0.014, 0.122, 0, 0.044, -0.010);
+    addB(gFrame, 0.030, 0.068, 0.054, 0, 0.012, 0.039);
+    addB(gFrame, 0.028, 0.066, 0.026, 0, 0.012, -0.060);
+    addB(gFrame, 0.026, 0.014, 0.118, 0, -0.018, -0.012);
+    // Curved walnut revolver grip (seated cleanly inside rear frame tang)
+    addB(gGrip, 0.030, 0.128, 0.046, 0, -0.058, 0.068, -0.34);
+    addB(gGrip, 0.032, 0.024, 0.050, 0, -0.116, 0.089, -0.34);
+    // Trigger guard & double-action trigger
+    gDark.push(normalizeGeo(new THREE.TorusGeometry(0.022, 0.004, 6, 12), makeTransform(0, -0.034, 0.002, 0, Math.PI / 2)));
+    addB(gDark, 0.007, 0.022, 0.008, 0, -0.028, 0.010, -0.25);
+    // Exposed spurred hammer (seated flush inside rear frame slot, leaning backward)
+    addB(gBolt, 0.010, 0.030, 0.016, 0, 0.036, 0.059, 0.45);
+    // 6-chamber fluted cylinder (animated rotation + swing-out on reload!)
+    const cylGroup = new THREE.Group();
+    cylGroup.name = 'part_cylinder';
+    cylGroup.position.set(0, 0.014, -0.012);
+    addC(gCyl, 0.025, 0.025, 0.058, 18, 0, 0, 0);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      addC(gCyl, 0.0068, 0.0068, 0.060, 8, Math.cos(a) * 0.016, Math.sin(a) * 0.016, 0);
+    }
+    cylGroup.add(partMesh('mesh_cylinder', gCyl, mMag));
+    // Ventilated full-underlug Python barrel (aligned flush at z = -0.073 -> -0.268!)
+    addC(gBar, 0.0115, 0.012, 0.195, 14, 0, 0.024, -0.170);
+    addB(gBar, 0.016, 0.020, 0.190, 0, 0.004, -0.168); // Full underlug shroud
+    addB(gBar, 0.015, 0.006, 0.195, 0, 0.044, -0.170); // Ventilated top rib
+    addB(gBar, 0.013, 0.012, 0.018, 0, 0.037, -0.105);
+    addB(gBar, 0.013, 0.012, 0.018, 0, 0.037, -0.170);
+    addB(gBar, 0.013, 0.012, 0.018, 0, 0.037, -0.235);
+    // Adjustable rear target sight + ramp blade front (y = 0.056)
+    addB(gRear, 0.010, 0.012, 0.014, -0.009, 0.055, 0.036);
+    addB(gRear, 0.010, 0.012, 0.014, 0.009, 0.055, 0.036);
+    addB(gFront, 0.006, 0.016, 0.026, 0, 0.054, -0.252, -0.24);
+
+    r.add(
+      partMesh('mesh_frame', gFrame, mRec),
+      partMesh('mesh_grip', gGrip, mStk),
+      partMesh('mesh_darkmetal', gDark, mDark),
+      partMesh('part_bolt', gBolt, mDark),
+      cylGroup,
+      partMesh('part_barrel_assembly', gBar, mBar),
+      partMesh('part_iron_rear', gRear, mDark),
+      partMesh('part_iron_front', gFront, mDark)
+    );
+    addSocket(r, 'socket_optic', 0, 0.051, -0.01);
+    addSocket(r, 'socket_muzzle', 0, 0.024, -0.268);
+    addSocket(r, 'socket_underbarrel', 0, -0.012, -0.155);
+    addSocket(r, 'socket_laser', 0, -0.012, -0.165);
+    addSocket(r, 'socket_mag', 0, 0.014, -0.012);
+    addSocket(r, 'socket_stock', 0, -0.044, 0.11);
+    addSocket(r, 'socket_charm', -0.022, 0.006, 0.03);
+    addSocket(r, 'grip_left', -0.016, -0.094, 0.068);
+    addSocket(r, 'grip_right', 0.008, -0.080, 0.078);
+    addSocket(r, 'eye_point', 0, 0.058, 0.125);
+    addSocket(r, 'muzzle_point', 0, 0.024, -0.278);
+    addSocket(r, 'eject_point', 0.030, 0.014, -0.012);
+  });
+}
+
+// =========================================================================
+// 9. STAGE 3 — 6 DEDICATED MELEE GLBS (beveled blades & sculpted grips)
+// =========================================================================
+async function buildStage3MeleeGlbs() {
+  const mBlade = makeMat('mat_receiver', '#94a3b8', 0.28, 0.86);
+  const mEdge = makeMat('mat_barrel', '#cbd5e1', 0.18, 0.94);
+  const mGrip = makeMat('mat_stock', '#2b3036', 0.68, 0.18);
+  const mGuard = makeMat('mat_mag', '#475569', 0.36, 0.72);
+
+  const makeBladeTip = (rad, len, scaleX, rx, x, y, z) => {
+    const raw = new THREE.ConeGeometry(rad, len, 4);
+    raw.rotateY(Math.PI / 4);
+    raw.scale(scaleX, 1, 1);
+    raw.rotateX(rx);
+    raw.translate(x, y, z);
+    const out = normalizeGeo(raw);
+    raw.dispose();
+    return out;
+  };
+
+  const makeMelee = async (id, fn) => {
+    const r = new THREE.Group();
+    r.name = `Melee_${id}`;
+    fn(r);
+    addSocket(r, 'eye_point', 0, 0.08, 0.1);
+    addSocket(r, 'muzzle_point', 0, 0.02, -0.32);
+    addSocket(r, 'eject_point', 0.02, 0.02, 0);
+    await exportGlb(`melee_${id}`, `weapons/melee_${id}.glb`, r, {
+      category: 'melee',
+      extra: { budgetMaxKB: 250, budgetMaxTris: 1800 },
+    });
+  };
+
+  await makeMelee('kabar', (r) => {
+    const gB = [], gE = [], gG = [], gGu = [];
+    // Stacked leather washer grip + pommel cap + steel crossguard
+    addC(gG, 0.017, 0.018, 0.155, 10, 0, 0, 0.105, Math.PI / 2);
+    for (let z = 0.04; z <= 0.165; z += 0.024) {
+      addC(gGu, 0.0185, 0.0185, 0.005, 10, 0, 0, z, Math.PI / 2);
+    }
+    addC(gGu, 0.021, 0.019, 0.016, 10, 0, 0, 0.19, Math.PI / 2);
+    addB(gGu, 0.018, 0.088, 0.016, 0, 0.004, 0.02);
+    // Clip-point combat blade with fuller & single sharp tip
+    addB(gB, 0.009, 0.036, 0.215, 0, 0.008, -0.095);
+    addB(gE, 0.005, 0.012, 0.215, 0, -0.014, -0.095);
+    gB.push(makeBladeTip(0.030, 0.098, 0.22, -Math.PI / 2, 0, 0.002, -0.251));
+    r.add(partMesh('mesh_blade', gB, mBlade), partMesh('mesh_edge', gE, mEdge), partMesh('mesh_grip', gG, mGrip), partMesh('mesh_guard', gGu, mGuard));
+    addSocket(r, 'grip_right', 0, -0.014, 0.115);
+    addSocket(r, 'grip_left', -0.32, -0.36, -0.06);
+    addSocket(r, 'socket_charm', 0.022, -0.01, 0.185);
+  });
+
+  await makeMelee('karambit', (r) => {
+    const gB = [], gE = [], gG = [], gGu = [];
+    // Finger ring + sculpted continuous curved handle + hawkbill blade (right-handed +X connects seamlessly)
+    gGu.push(normalizeGeo(new THREE.TorusGeometry(0.032, 0.008, 8, 18), makeTransform(0, -0.014, 0.168, 0, Math.PI / 2)));
+    // Handle runs from ring (0, -0.006, 0.140) up-forward to guard (0, 0.012, 0.004)
+    addB(gG, 0.022, 0.040, 0.148, 0, 0.004, 0.072, 0.13);
+    addB(gGu, 0.026, 0.044, 0.020, 0, 0.013, 0.002);
+    // Blade seg 1 arches forward-up slightly from guard (0, 0.016, -0.004) -> (0, 0.032, -0.094)
+    addB(gB, 0.010, 0.032, 0.102, 0, 0.024, -0.050, 0.18);
+    addB(gE, 0.006, 0.012, 0.100, 0, 0.005, -0.047, 0.18);
+    // Blade seg 2 curves sharply down into hawkbill claw (0, 0.032, -0.094) -> (0, -0.028, -0.172)
+    addB(gB, 0.009, 0.026, 0.108, 0, 0.002, -0.132, -0.68);
+    addB(gE, 0.005, 0.012, 0.106, 0, -0.012, -0.122, -0.68);
+    gE.push(makeBladeTip(0.016, 0.068, 0.28, -Math.PI / 2 - 0.92, 0, -0.046, -0.188));
+    r.add(partMesh('mesh_blade', gB, mBlade), partMesh('mesh_edge', gE, mEdge), partMesh('mesh_grip', gG, mGrip), partMesh('mesh_guard', gGu, mGuard));
+    addSocket(r, 'grip_right', 0, 0.0, 0.095);
+    addSocket(r, 'grip_left', -0.32, -0.36, -0.06);
+    addSocket(r, 'socket_charm', 0.024, -0.016, 0.168);
+  });
+
+  await makeMelee('balisong', (r) => {
+    const gB = [], gE = [], gG = [], gGu = [];
+    // Dual ventilated butterfly handles + latch + spear blade
+    addB(gG, 0.012, 0.017, 0.165, 0, 0.015, 0.095, -0.06);
+    addB(gG, 0.012, 0.017, 0.165, 0, -0.015, 0.095, 0.06);
+    addB(gGu, 0.014, 0.010, 0.024, 0, -0.020, 0.182);
+    addB(gGu, 0.015, 0.046, 0.014, 0, 0, 0.010);
+    addB(gB, 0.008, 0.028, 0.195, 0, 0.002, -0.095);
+    addB(gE, 0.005, 0.010, 0.195, 0, -0.014, -0.095);
+    gE.push(makeBladeTip(0.020, 0.072, 0.25, -Math.PI / 2, 0, -0.001, -0.226));
+    r.add(partMesh('mesh_blade', gB, mBlade), partMesh('mesh_edge', gE, mEdge), partMesh('mesh_grip', gG, mGrip), partMesh('mesh_guard', gGu, mGuard));
+    addSocket(r, 'grip_right', 0, -0.008, 0.105);
+    addSocket(r, 'grip_left', -0.32, -0.36, -0.06);
+    addSocket(r, 'socket_charm', 0.018, -0.01, 0.175);
+  });
+
+  await makeMelee('katana', (r) => {
+    const gB = [], gE = [], gG = [], gGu = [];
+    // Wrapped tsuka handle sloping down toward pommel (+rx tilts +Z end DOWN!)
+    addC(gG, 0.016, 0.017, 0.29, 10, 0, -0.018, 0.22, Math.PI / 2 + 0.08);
+    for (let z = 0.10; z <= 0.34; z += 0.032) {
+      addB(gGu, 0.032, 0.024, 0.010, 0, -0.008 - (z - 0.10) * 0.08, z, 0, 0, Math.PI / 4);
+    }
+    addC(gGu, 0.052, 0.052, 0.012, 16, 0, -0.004, 0.075, Math.PI / 2); // Round tsuba
+    addB(gGu, 0.020, 0.044, 0.028, 0, 0.0, 0.056); // Habaki collar
+    // Smoothly curving katana blade (+rx raises -Z forward end seamlessly!)
+    // Seg 1: z = 0.052 .. -0.308 (center -0.128, rx = +0.035 -> dy = +/-0.0063)
+    addB(gB, 0.008, 0.032, 0.36, 0, 0.006, -0.128, 0.035);
+    addB(gE, 0.004, 0.012, 0.36, 0, -0.014, -0.128, 0.035);
+    // Seg 2: z = -0.308 .. -0.648 (center -0.478, rx = +0.095 -> meets seg 1 at y=+0.0123, rises to +0.0446)
+    addB(gB, 0.007, 0.030, 0.344, 0, 0.0285, -0.478, 0.095);
+    addB(gE, 0.004, 0.011, 0.344, 0, 0.009, -0.478, 0.095);
+    // Kissaki tip aligned flush to blade end (z = -0.648, sloped +0.095)
+    gB.push(makeBladeTip(0.026, 0.105, 0.19, -Math.PI / 2 + 0.095, 0, 0.044, -0.698));
+    r.add(partMesh('mesh_blade', gB, mBlade), partMesh('mesh_edge', gE, mEdge), partMesh('mesh_grip', gG, mGrip), partMesh('mesh_guard', gGu, mGuard));
+    addSocket(r, 'grip_right', 0, -0.015, 0.16);
+    addSocket(r, 'grip_left', 0, -0.026, 0.285);
+    addSocket(r, 'socket_charm', 0.026, -0.026, 0.34);
+  });
+
+  await makeMelee('tomahawk', (r) => {
+    const gB = [], gE = [], gG = [], gGu = [];
+    // Nearly vertical ergonomic shaft entering steel socket cleanly (+rx maps -Z -> +Y!)
+    addB(gG, 0.024, 0.036, 0.44, 0, -0.095, 0.015, 1.32);
+    addB(gGu, 0.030, 0.048, 0.072, 0, 0.088, -0.036);
+    addB(gB, 0.020, 0.135, 0.145, 0, 0.092, -0.115);
+    addB(gE, 0.008, 0.164, 0.032, 0, 0.092, -0.195);
+    gB.push(makeBladeTip(0.024, 0.115, 0.42, Math.PI / 2 - 0.10, 0, 0.096, 0.052));
+    r.add(partMesh('mesh_blade', gB, mBlade), partMesh('mesh_edge', gE, mEdge), partMesh('mesh_grip', gG, mGrip), partMesh('mesh_guard', gGu, mGuard));
+    addSocket(r, 'grip_right', 0, -0.10, 0.025);
+    addSocket(r, 'grip_left', -0.32, -0.36, -0.06);
+    addSocket(r, 'socket_charm', 0.024, -0.26, 0.06);
+  });
+
+  await makeMelee('baton', (r) => {
+    const gB = [], gE = [], gG = [], gGu = [];
+    // Ribbed rubber handle + knuckle collar + telescoping shafts + stun tip
+    addC(gG, 0.017, 0.019, 0.19, 10, 0, 0, 0.145, Math.PI / 2);
+    for (let z = 0.07; z <= 0.22; z += 0.03) {
+      addC(gGu, 0.020, 0.020, 0.007, 10, 0, 0, z, Math.PI / 2);
+    }
+    addC(gGu, 0.027, 0.027, 0.018, 12, 0, 0, 0.045, Math.PI / 2);
+    addC(gB, 0.013, 0.015, 0.21, 10, 0, 0, -0.068, Math.PI / 2);
+    addC(gB, 0.010, 0.012, 0.21, 10, 0, 0, -0.265, Math.PI / 2);
+    addC(gE, 0.013, 0.013, 0.042, 10, 0, 0, -0.382, Math.PI / 2);
+    r.add(partMesh('mesh_blade', gB, mBlade), partMesh('mesh_edge', gE, mEdge), partMesh('mesh_grip', gG, mGrip), partMesh('mesh_guard', gGu, mGuard));
+    addSocket(r, 'grip_right', 0, -0.012, 0.145);
+    addSocket(r, 'grip_left', -0.32, -0.36, -0.06);
+    addSocket(r, 'socket_charm', 0.022, -0.01, 0.235);
+  });
+}
+
+// =========================================================================
+// 10. STAGE 3 — FAMILY-ADAPTED ATTACHMENTS (21 new modular GLBs)
+// =========================================================================
+async function buildStage3AttachmentsGlbs() {
+  const mDark = makeMat('mat_darkmetal', '#252b34', 0.42, 0.72);
+  const mMag = makeMat('mat_mag', '#303640', 0.54, 0.44);
+  const mStk = makeMat('mat_stock', '#363d48', 0.60, 0.28);
+  const mBrass = makeMat('mat_brass', '#c7a44a', 0.30, 0.88);
+
+  const makeAtt = async (id, fn) => {
+    const r = new THREE.Group();
+    r.name = id;
+    fn(r);
+    await exportGlb(id, `weapons/attachments/${id}.glb`, r, {
+      category: 'attachment',
+      extra: { budgetMaxKB: 180, budgetMaxTris: 600 },
+    });
+  };
+
+  // --- Family-adapted Stocks ---
+  await makeAtt('att_stock_scar_std', (r) => {
+    const s = [], d = [];
+    // Iconic FN SCAR "UGG boot" folding stock + angled cheek riser
+    addB(s, 0.044, 0.088, 0.185, 0, -0.012, 0.095, 0.04);
+    addB(s, 0.046, 0.032, 0.125, 0, -0.060, 0.148);
+    addB(s, 0.040, 0.022, 0.115, 0, 0.034, 0.105);
+    addB(d, 0.048, 0.124, 0.022, 0, -0.022, 0.194);
+    r.add(partMesh('mesh_stock', s, mStk), partMesh('mesh_stock_dark', d, mDark));
+  });
+
+  await makeAtt('att_stock_scar_heavy', (r) => {
+    const s = [], d = [];
+    // SCAR SSR precision sniper boot stock with tall adjustable cheekpiece & rear monopod
+    addB(s, 0.048, 0.094, 0.235, 0, -0.016, 0.118);
+    addB(d, 0.042, 0.038, 0.132, 0, 0.038, 0.125); // Tall cheek riser
+    addB(d, 0.052, 0.132, 0.026, 0, -0.022, 0.242);
+    addC(d, 0.009, 0.011, 0.068, 8, 0, -0.088, 0.195, 0, 0, 0); // Rear bag-rider monopod
+    r.add(partMesh('mesh_stock', s, mStk), partMesh('mesh_stock_dark', d, mDark));
+  });
+
+  await makeAtt('att_stock_scar_skeleton', (r) => {
+    const s = [], d = [];
+    addB(s, 0.024, 0.018, 0.195, 0, 0.016, 0.098);
+    addB(s, 0.022, 0.016, 0.205, 0, -0.038, 0.098, 0.14);
+    addB(d, 0.040, 0.108, 0.018, 0, -0.016, 0.204);
+    r.add(partMesh('mesh_stock', s, mStk), partMesh('mesh_stock_dark', d, mDark));
+  });
+
+  await makeAtt('att_stock_ak_wood', (r) => {
+    const s = [], d = [];
+    // Classic sloped AKM wooden buttstock + steel buttplate
+    addB(s, 0.036, 0.092, 0.235, 0, -0.024, 0.115, 0.14);
+    addB(d, 0.038, 0.108, 0.012, 0, -0.038, 0.234, 0.14);
+    r.add(partMesh('mesh_stock', s, mStk), partMesh('mesh_stock_dark', d, mDark));
+  });
+
+  await makeAtt('att_stock_ak_triangle', (r) => {
+    const s = [], d = [];
+    // AKS-74U / AS VAL steel triangle side-folder
+    addB(d, 0.012, 0.012, 0.22, -0.008, 0.004, 0.11);
+    addB(d, 0.012, 0.012, 0.235, -0.008, -0.042, 0.11, 0.20);
+    addB(s, 0.022, 0.098, 0.016, -0.008, -0.024, 0.220);
+    r.add(partMesh('mesh_stock', s, mStk), partMesh('mesh_stock_dark', d, mDark));
+  });
+
+  await makeAtt('att_stock_smg_retract', (r) => {
+    const s = [], d = [];
+    // MP5 twin-rail retractable wire stock
+    addC(d, 0.0055, 0.0055, 0.185, 8, -0.024, 0.0, 0.092);
+    addC(d, 0.0055, 0.0055, 0.185, 8, 0.024, 0.0, 0.092);
+    addB(s, 0.056, 0.096, 0.024, 0, -0.022, 0.186);
+    addB(d, 0.054, 0.102, 0.012, 0, -0.022, 0.198);
+    r.add(partMesh('mesh_stock', s, mStk), partMesh('mesh_stock_dark', d, mDark));
+  });
+
+  await makeAtt('att_stock_sniper_heavy', (r) => {
+    const s = [], d = [];
+    // Heavy precision thumbhole sniper chassis stock (AWP / R700 / Barrett)
+    addB(s, 0.046, 0.096, 0.245, 0, -0.024, 0.125);
+    addB(d, 0.040, 0.032, 0.125, 0, 0.034, 0.140);
+    addB(d, 0.050, 0.128, 0.026, 0, -0.026, 0.252);
+    addC(d, 0.010, 0.012, 0.072, 8, 0, -0.092, 0.215, 0, 0, 0);
+    r.add(partMesh('mesh_stock', s, mStk), partMesh('mesh_stock_dark', d, mDark));
+  });
+
+  await makeAtt('att_stock_shotgun_full', (r) => {
+    const s = [], d = [];
+    // Curved classic shotgun buttstock + rubber recoil pad
+    addB(s, 0.040, 0.098, 0.255, 0, -0.048, 0.125, 0.24);
+    addB(d, 0.042, 0.120, 0.024, 0, -0.074, 0.250, 0.24);
+    r.add(partMesh('mesh_stock', s, mStk), partMesh('mesh_stock_dark', d, mDark));
+  });
+
+  await makeAtt('att_stock_shotgun_fold', (r) => {
+    const s = [], d = [];
+    // SPAS-12 metal top-folding strut + shoulder hook
+    addB(d, 0.016, 0.010, 0.215, -0.018, 0.018, 0.105);
+    addB(d, 0.016, 0.010, 0.215, 0.018, 0.018, 0.105);
+    addB(s, 0.052, 0.096, 0.018, 0, -0.024, 0.215);
+    addB(d, 0.050, 0.022, 0.068, 0, -0.072, 0.188);
+    r.add(partMesh('mesh_stock', s, mStk), partMesh('mesh_stock_dark', d, mDark));
+  });
+
+  await makeAtt('att_stock_lmg_heavy', (r) => {
+    const s = [], d = [];
+    // M249 heavy SAW club-foot buttstock + flip shoulder rest
+    addB(s, 0.052, 0.108, 0.235, 0, -0.022, 0.118);
+    addB(d, 0.056, 0.132, 0.024, 0, -0.026, 0.240);
+    addB(d, 0.048, 0.014, 0.088, 0, 0.038, 0.212);
+    r.add(partMesh('mesh_stock', s, mStk), partMesh('mesh_stock_dark', d, mDark));
+  });
+
+  // --- Family-adapted Magazines ---
+  await makeAtt('att_mag_scar_762', (r) => {
+    const b = [];
+    addB(b, 0.032, 0.165, 0.068, 0, -0.080, 0);
+    addB(b, 0.036, 0.014, 0.072, 0, -0.164, 0);
+    r.add(partMesh('mesh_mag', b, mMag));
+  });
+
+  await makeAtt('att_mag_ak_curved', (r) => {
+    const b = [];
+    // Two-segment iconic banana curve!
+    addB(b, 0.029, 0.098, 0.052, 0, -0.046, -0.010, 0.16);
+    addB(b, 0.029, 0.108, 0.050, 0, -0.132, -0.040, 0.42);
+    addB(b, 0.032, 0.012, 0.054, 0, -0.180, -0.062, 0.42);
+    r.add(partMesh('mesh_mag', b, mMag));
+  });
+
+  await makeAtt('att_mag_smg_curved', (r) => {
+    const b = [];
+    addB(b, 0.022, 0.092, 0.034, 0, -0.042, -0.008, 0.12);
+    addB(b, 0.022, 0.094, 0.033, 0, -0.122, -0.028, 0.30);
+    r.add(partMesh('mesh_mag', b, mMag));
+  });
+
+  await makeAtt('att_mag_smg_stick', (r) => {
+    const b = [];
+    addB(b, 0.022, 0.185, 0.034, 0, -0.090, 0.005, -0.06);
+    addB(b, 0.026, 0.012, 0.038, 0, -0.182, 0.012, -0.06);
+    r.add(partMesh('mesh_mag', b, mMag));
+  });
+
+  await makeAtt('att_mag_p90_top', (r) => {
+    const b = [], br = [];
+    // Horizontal top 50-rd P90 magazine with subtle brass cartridge stack!
+    addB(b, 0.042, 0.030, 0.245, 0, 0.014, 0);
+    addB(br, 0.028, 0.018, 0.180, 0, 0.014, 0.012);
+    r.add(partMesh('mesh_mag', b, mMag), partMesh('mesh_brass_rounds', br, mBrass));
+  });
+
+  await makeAtt('att_mag_sniper_box', (r) => {
+    const b = [];
+    addB(b, 0.034, 0.118, 0.088, 0, -0.058, 0);
+    addB(b, 0.038, 0.012, 0.092, 0, -0.118, 0);
+    r.add(partMesh('mesh_mag', b, mMag));
+  });
+
+  await makeAtt('att_mag_lmg_box', (r) => {
+    const b = [], br = [];
+    // Wide 100-rd SAW pouch + visible brass belt rising into feed tray!
+    addB(b, 0.092, 0.118, 0.082, 0, -0.072, 0);
+    for (let i = 0; i < 4; i++) {
+      addC(br, 0.0045, 0.0045, 0.044, 6, -0.034, -0.014 + i * 0.014, -0.018 + i * 0.008);
+    }
+    r.add(partMesh('mesh_mag', b, mMag), partMesh('mesh_brass_belt', br, mBrass));
+  });
+
+  await makeAtt('att_mag_pistol_ext', (r) => {
+    const b = [];
+    addB(b, 0.023, 0.175, 0.034, 0, -0.086, 0.022, -0.26);
+    addB(b, 0.027, 0.014, 0.042, 0, -0.172, 0.046, -0.26);
+    r.add(partMesh('mesh_mag', b, mMag));
+  });
+
+  // --- Family Muzzles & Carry Handle ---
+  await makeAtt('att_muzzle_sniper_brake', (r) => {
+    const b = [];
+    // Large .50 / .338 dual-baffle arrowhead muzzle brake
+    addB(b, 0.056, 0.032, 0.098, 0, 0, -0.046);
+    addB(b, 0.068, 0.026, 0.016, 0, 0, -0.028);
+    addB(b, 0.068, 0.026, 0.016, 0, 0, -0.066);
+    r.add(partMesh('mesh_body', b, mDark));
+    addSocket(r, 'muzzle_point', 0, 0, -0.098);
+  });
+
+  await makeAtt('att_muzzle_shotgun_choke', (r) => {
+    const b = [];
+    addC(b, 0.019, 0.017, 0.062, 12, 0, 0, -0.028);
+    addC(b, 0.022, 0.019, 0.016, 12, 0, 0, -0.056);
+    r.add(partMesh('mesh_body', b, mDark));
+    addSocket(r, 'muzzle_point', 0, 0, -0.066);
+  });
+
+  await makeAtt('att_carry_handle', (r) => {
+    const b = [];
+    // Raised M16A4/SS2/FAMAS/G36C carry handle bridge with peep aperture at y = 0.030
+    addB(b, 0.024, 0.012, 0.215, 0, 0.044, -0.01);
+    addB(b, 0.022, 0.040, 0.024, 0, 0.022, -0.105);
+    addB(b, 0.022, 0.040, 0.026, 0, 0.022, 0.085);
+    addB(b, 0.005, 0.018, 0.010, -0.009, 0.030, 0.092);
+    addB(b, 0.005, 0.018, 0.010, 0.009, 0.030, 0.092);
+    r.add(partMesh('mesh_darkmetal', b, mDark));
+    addSocket(r, 'eye_point', 0, 0.030, 0.14);
+  });
+}
+
 async function main() {
   ensureDir(OUT_ROOT);
   await buildSoldierGlb();
   await buildFpArmsGlb();
   await buildM4A1Glb();
   await buildP320Glb();
+  await buildStage3WeaponFamiliesGlbs();
+  await buildStage3MeleeGlbs();
   await buildAttachmentsGlbs();
+  await buildStage3AttachmentsGlbs();
   await buildDustArenaPropsGlbs();
   await buildStage2MapPropsGlbs();
 
   const totalSizeKB = +manifestEntries.reduce((acc, e) => acc + e.sizeKB, 0).toFixed(2);
   const manifest = {
-    version: '2.0-stage2',
+    version: '2.0-stage3',
     generatedBy: 'scripts/build_vertical_slice_assets.mjs',
     license: 'MIT',
     totalAssets: manifestEntries.length,
