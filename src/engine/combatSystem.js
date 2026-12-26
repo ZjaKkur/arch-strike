@@ -305,9 +305,9 @@ export class CombatSystem {
     audio.playExplosion();
   }
 
-  update(dt, { bots, player, onHitBot, onPlayerDamage }) {
+  update(dt, { bots, player, cameraPos = null, onHitBot, onPlayerDamage }) {
     if (this.fxPool) {
-      this.fxPool.update(dt);
+      this.fxPool.update(dt, cameraPos);
     }
     // Update tracers (fallback path)
     for (let i = this.tracers.length - 1; i >= 0; i--) {

@@ -36,6 +36,52 @@ function makePoolMesh(geo, mat, maxCount) {
   return mesh;
 }
 
+function createSoftSpherePoolMat({ opacity = 0.65, additive = false, power = 1.6 } = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uOpacity: { value: opacity },
+      uPower: { value: power },
+    },
+    vertexShader: `
+      varying vec3 vNormalV;
+      varying vec3 vViewPos;
+      varying vec3 vCol;
+      void main() {
+        #ifdef USE_INSTANCING_COLOR
+          vCol = instanceColor;
+        #else
+          vCol = vec3(1.0);
+        #endif
+        vec4 localPos = vec4(position, 1.0);
+        vec3 localNrm = normal;
+        #ifdef USE_INSTANCING
+          localPos = instanceMatrix * localPos;
+          localNrm = mat3(instanceMatrix) * localNrm;
+        #endif
+        vec4 mvPos = modelViewMatrix * localPos;
+        vViewPos = mvPos.xyz;
+        vNormalV = normalize(normalMatrix * localNrm);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uOpacity;
+      uniform float uPower;
+      varying vec3 vNormalV;
+      varying vec3 vViewPos;
+      varying vec3 vCol;
+      void main() {
+        float facing = clamp(abs(dot(normalize(vNormalV), normalize(-vViewPos))), 0.0, 1.0);
+        float edge = pow(facing, uPower);
+        gl_FragColor = vec4(vCol, edge * uOpacity);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+  });
+}
+
 export class FxPool {
   constructor(scene, opts = {}) {
     this.scene = scene;
@@ -56,8 +102,8 @@ export class FxPool {
     this.tracerMesh = makePoolMesh(tracerGeo, tracerMat, MAX_TRACERS);
     this.tracers = [];
 
-    // 2) Brass shell casings
-    const shellGeo = new THREE.CylinderGeometry(0.0085, 0.0085, 0.036, 6);
+    // 2) Brass shell casings (slimmer to stay discreet near camera/ADS)
+    const shellGeo = new THREE.CylinderGeometry(0.0062, 0.0062, 0.028, 6);
     shellGeo.rotateX(Math.PI / 2);
     const shellMat = this.perf
       ? new THREE.MeshLambertMaterial({ color: '#eab308' })
@@ -66,7 +112,7 @@ export class FxPool {
     this.shells = [];
 
     // 3) Wall sparks / debris
-    const sparkGeo = new THREE.BoxGeometry(0.05, 0.05, 0.14);
+    const sparkGeo = new THREE.BoxGeometry(0.020, 0.020, 0.125);
     const sparkMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
@@ -76,49 +122,38 @@ export class FxPool {
     this.sparkMesh = makePoolMesh(sparkGeo, sparkMat, MAX_SPARKS);
     this.sparks = [];
 
-    // 4) Enemy hit flashes
-    const hitGeo = new THREE.OctahedronGeometry(0.11, 0);
+    // 4) Stylized enemy hit streaks (slender shards oriented along velocity)
+    const hitGeo = new THREE.OctahedronGeometry(0.032, 0);
     const hitMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.92,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
     this.hitMesh = makePoolMesh(hitGeo, hitMat, MAX_HIT_FLASHES);
     this.hits = [];
 
-    // 5) Multi-layer explosion: core fireballs, shockwave rings, smoke puffs
-    const fbGeo = new THREE.SphereGeometry(0.55, 10, 8);
-    const fbMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.86,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
+    // 5) Multi-layer explosion: soft Fresnel fireballs, shockwave rings, soft smoke puffs
+    const fbGeo = new THREE.SphereGeometry(0.55, 16, 12);
+    const fbMat = createSoftSpherePoolMat({ opacity: 0.68, additive: true, power: 1.75 });
     this.fireballMesh = makePoolMesh(fbGeo, fbMat, MAX_FIREBALLS);
     this.fireballs = [];
 
-    const swGeo = new THREE.RingGeometry(0.76, 1.0, 24);
+    const swGeo = new THREE.RingGeometry(0.76, 1.0, 28);
     swGeo.rotateX(-Math.PI / 2);
     const swMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.68,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     this.shockwaveMesh = makePoolMesh(swGeo, swMat, MAX_SHOCKWAVES);
     this.shockwaves = [];
 
-    const smokeGeo = new THREE.IcosahedronGeometry(0.45, 1);
-    const smokeMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.38,
-      depthWrite: false,
-    });
+    const smokeGeo = new THREE.IcosahedronGeometry(0.45, 2);
+    const smokeMat = createSoftSpherePoolMat({ opacity: 0.36, additive: false, power: 1.45 });
     this.smokeMesh = makePoolMesh(smokeGeo, smokeMat, MAX_SMOKE);
     this.smokes = [];
 
@@ -165,7 +200,7 @@ export class FxPool {
     });
   }
 
-  spawnShellCasing(pos, rightVec, upVec, fwdVec, isPistol = false) {
+  spawnShellCasing(pos, rightVec, upVec, fwdVec, isPistol = false, adsBlend = 0) {
     const scale = this._budgetScale();
     if (scale <= 0) return;
     const cap = Math.max(6, Math.round(MAX_SHELLS * scale));
@@ -173,10 +208,11 @@ export class FxPool {
     const spd = isPistol ? 2.4 + Math.random() * 0.9 : 2.9 + Math.random() * 1.1;
     const upSpd = 2.0 + Math.random() * 0.9;
     const fwdSpd = (Math.random() - 0.35) * 1.1;
+    const sideShift = 0.032 * adsBlend;
     this.shells.push({
-      x: pos.x,
-      y: pos.y,
-      z: pos.z,
+      x: pos.x + rightVec.x * sideShift,
+      y: pos.y + rightVec.y * sideShift,
+      z: pos.z + rightVec.z * sideShift,
       vx: rightVec.x * spd + upVec.x * upSpd + fwdVec.x * fwdSpd,
       vy: rightVec.y * spd + upVec.y * upSpd + fwdVec.y * fwdSpd,
       vz: rightVec.z * spd + upVec.z * upSpd + fwdVec.z * fwdSpd,
@@ -186,7 +222,7 @@ export class FxPool {
       avx: (Math.random() - 0.5) * 26,
       avy: (Math.random() - 0.5) * 20,
       avz: (Math.random() - 0.5) * 26,
-      size: isPistol ? 0.85 : 1.08,
+      size: (isPistol ? 0.80 : 0.96) * (1 - adsBlend * 0.34),
       bounced: 0,
       life: 1.65,
       maxLife: 1.65,
@@ -303,7 +339,7 @@ export class FxPool {
     this.spawnWallSparks(pos, Math.max(4, Math.round(14 * bScale)), '#f97316');
   }
 
-  update(dt) {
+  update(dt, cameraPos = null) {
     // 1) Tracers
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];
@@ -369,10 +405,20 @@ export class FxPool {
     for (let i = 0; i < this.shells.length; i++) {
       const s = this.shells[i];
       const fade = s.life < 0.3 ? Math.max(0.01, s.life / 0.3) : 1.0;
+      let camFactor = 1.0;
+      if (cameraPos) {
+        const dx = s.x - cameraPos.x;
+        const dy = s.y - cameraPos.y;
+        const dz = s.z - cameraPos.z;
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq < 0.64) {
+          camFactor = 0.54 + 0.46 * (Math.sqrt(dSq) / 0.8);
+        }
+      }
       _pos.set(s.x, s.y, s.z);
       _euler.set(s.rx, s.ry, s.rz);
       _quat.setFromEuler(_euler);
-      _scale.setScalar(s.size * fade);
+      _scale.setScalar(s.size * fade * camFactor);
       _mat4.compose(_pos, _quat, _scale);
       this.shellMesh.setMatrixAt(i, _mat4);
     }
@@ -421,7 +467,7 @@ export class FxPool {
       if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
     }
 
-    // 4) Enemy hit flashes
+    // 4) Stylized enemy hit streaks
     for (let i = this.hits.length - 1; i >= 0; i--) {
       const h = this.hits[i];
       h.life -= dt;
@@ -438,8 +484,11 @@ export class FxPool {
       const h = this.hits[i];
       const r = Math.max(0.05, h.life / h.maxLife);
       _pos.set(h.x, h.y, h.z);
-      _quat.identity();
-      _scale.setScalar(h.size * (0.4 + r * 0.9));
+      _dir.set(h.vx, h.vy, h.vz);
+      if (_dir.lengthSq() > 1e-4) _dir.normalize();
+      else _dir.set(0, 1, 0);
+      _quat.setFromUnitVectors(_zAxis, _dir);
+      _scale.set(h.size * 0.55 * r, h.size * 0.55 * r, h.size * (1.2 + r * 1.4));
       _mat4.compose(_pos, _quat, _scale);
       this.hitMesh.setMatrixAt(i, _mat4);
       _color.set(h.color).multiplyScalar(r);
@@ -570,6 +619,7 @@ export class FxPool {
       this.scene.remove(m);
       m.geometry.dispose();
       m.material.dispose();
+      if (typeof m.dispose === 'function') m.dispose();
     }
   }
 }

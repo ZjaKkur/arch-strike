@@ -1,8 +1,287 @@
 // Gestor de los 7 modos de juego + 3 Rachas de bajas (UAV, Dron Mortero, AC-130)
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { audio } from '../audio/audioEngine.js';
 import { WEAPON_CATALOG } from '../weapons/weaponCatalog.js';
 import { disposeObject3D } from '../utils/dispose3d.js';
+
+const _lootMat4 = new THREE.Matrix4();
+const _lootPos = new THREE.Vector3();
+const _lootQuat = new THREE.Quaternion();
+const _lootEuler = new THREE.Euler();
+const _lootScale = new THREE.Vector3();
+const _lootColor = new THREE.Color();
+
+function mkGeo(rawGeo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+  const g = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
+  rawGeo.dispose();
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(x, y, z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+    new THREE.Vector3(1, 1, 1)
+  );
+  g.applyMatrix4(m);
+  if (!g.attributes.normal) g.computeVertexNormals();
+  if (!g.attributes.uv) {
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+  }
+  for (const attr of Object.keys(g.attributes)) {
+    if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') g.deleteAttribute(attr);
+  }
+  return g;
+}
+
+function mergeBucket(geos) {
+  if (!geos.length) return null;
+  const merged = mergeGeometries(geos, false);
+  for (const g of geos) g.dispose();
+  return merged;
+}
+
+function makeModePbrMat(color, opts = {}, perf = false) {
+  if (perf) {
+    return new THREE.MeshLambertMaterial({
+      color,
+      emissive: opts.emissive || '#000000',
+      emissiveIntensity: opts.emissiveIntensity || 0,
+    });
+  }
+  return new THREE.MeshStandardMaterial({
+    color,
+    roughness: opts.roughness ?? 0.56,
+    metalness: opts.metalness ?? 0.35,
+    emissive: opts.emissive || '#000000',
+    emissiveIntensity: opts.emissiveIntensity || 0,
+  });
+}
+
+function createDomRingMat(colorHex) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(colorHex) },
+      uProgress: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uProgress;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = vUv - vec2(0.5);
+        float r = length(p) * 2.0;
+        float ang = atan(p.y, p.x);
+        float outer = smoothstep(0.99, 0.94, r) * smoothstep(0.84, 0.89, r);
+        float dashes = step(0.15, fract((ang + uTime * 0.45) / 0.523598));
+        float inner = smoothstep(0.82, 0.78, r) * smoothstep(0.68, 0.72, r) * 0.42;
+        float sweep = smoothstep(0.0, 0.05, abs(uProgress) - ((ang + 3.1415926) / 6.2831852));
+        float fill = smoothstep(0.76, 0.0, r) * (0.07 + 0.14 * abs(uProgress));
+        float alpha = clamp(outer * (0.52 + 0.48 * dashes) + inner * (0.5 + 0.5 * sweep) + fill, 0.0, 0.9);
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
+function createDomBeamMat(colorHex) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(colorHex) },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+      void main() {
+        float fade = pow(1.0 - vUv.y, 1.55);
+        float pulse = 0.75 + 0.25 * sin(uTime * 3.0 - vUv.y * 8.0);
+        gl_FragColor = vec4(uColor, fade * pulse * 0.48);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+}
+
+function createFlagClothMat(mainColor, accentColor) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(mainColor) },
+      uAccent: { value: new THREE.Color(accentColor) },
+    },
+    vertexShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying float vShade;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float pin = smoothstep(0.0, 1.0, uv.x);
+        float wave = sin(uv.x * 7.5 - uTime * 5.2 + uv.y * 1.4) * 0.16 * pin
+                   + sin(uv.x * 13.0 - uTime * 8.0) * 0.04 * pin;
+        p.z += wave;
+        p.y += cos(uv.x * 5.5 - uTime * 4.2) * 0.03 * pin;
+        vShade = 0.78 + 0.22 * cos(uv.x * 7.5 - uTime * 5.2);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform vec3 uAccent;
+      varying vec2 vUv;
+      varying float vShade;
+      void main() {
+        float stripe = step(0.42, vUv.y) * step(vUv.y, 0.58);
+        float border = max(step(vUv.y, 0.08), step(0.92, vUv.y));
+        float emblem = step(length(vec2((vUv.x - 0.36) * 1.35, vUv.y - 0.5)), 0.18);
+        vec3 col = mix(uColor, uAccent, clamp(stripe * 0.75 + border * 0.85 + emblem, 0.0, 1.0));
+        gl_FragColor = vec4(col * vShade, 1.0);
+      }
+    `,
+    side: THREE.DoubleSide,
+  });
+}
+
+function createStormBarrierMat() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color('#22c55e') },
+      uAccent: { value: new THREE.Color('#22d3ee') },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uAccent;
+      varying vec2 vUv;
+      void main() {
+        float gridX = abs(fract(vUv.x * 42.0 + uTime * 0.12) - 0.5);
+        float gridY = abs(fract(vUv.y * 14.0 - uTime * 0.22) - 0.5);
+        float diag = abs(fract((vUv.x * 28.0 + vUv.y * 12.0) - uTime * 0.35) - 0.5);
+        float lattice = smoothstep(0.46, 0.50, max(gridX, gridY)) + smoothstep(0.45, 0.50, diag) * 0.55;
+        float baseGlow = smoothstep(0.24, 0.0, vUv.y) * 0.65;
+        float topFade = smoothstep(1.0, 0.42, vUv.y);
+        float pulse = 0.82 + 0.18 * sin(uTime * 2.4 + vUv.x * 18.0);
+        vec3 col = mix(uColor, uAccent, clamp(lattice * 0.6 + baseGlow, 0.0, 1.0));
+        float alpha = clamp((0.18 + lattice * 0.28 + baseGlow) * topFade * pulse, 0.0, 0.68);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
+function buildZombieStationVisual(st, color, perf, castShadows) {
+  const g = new THREE.Group();
+  g.position.set(st.x, st.y, st.z);
+
+  const bodyGeos = [];
+  const glowGeos = [];
+  let bodyColor = '#27303c';
+  let core = null;
+
+  if (st.type === 'mystery') {
+    bodyColor = '#4a321f';
+    // Reinforced mystery chest body + corner iron brackets + hinged lid
+    bodyGeos.push(mkGeo(new THREE.BoxGeometry(2.1, 0.88, 1.1), 0, 0.44, 0));
+    bodyGeos.push(mkGeo(new THREE.BoxGeometry(2.2, 0.16, 1.2), 0, 0.96, 0));
+    for (const sx of [-1.02, 1.02]) {
+      for (const sz of [-0.52, 0.52]) {
+        bodyGeos.push(mkGeo(new THREE.BoxGeometry(0.14, 1.08, 0.14), sx, 0.54, sz));
+      }
+    }
+    glowGeos.push(mkGeo(new THREE.BoxGeometry(1.75, 0.09, 0.08), 0, 0.78, 0.58));
+    glowGeos.push(mkGeo(new THREE.BoxGeometry(1.75, 0.09, 0.08), 0, 0.78, -0.58));
+    glowGeos.push(mkGeo(new THREE.BoxGeometry(0.32, 0.32, 0.12), 0, 0.58, 0.60));
+    core = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.24, 0),
+      new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.9 })
+    );
+    core.position.set(0, 1.52, 0);
+  } else if (st.type === 'pap') {
+    bodyColor = '#262b38';
+    // Pack-a-Punch futuristic upgrade tower with stepped base, side coils, arched canopy
+    bodyGeos.push(mkGeo(new THREE.BoxGeometry(1.9, 0.35, 1.45), 0, 0.175, 0));
+    bodyGeos.push(mkGeo(new THREE.BoxGeometry(1.55, 1.65, 1.12), 0, 1.15, 0));
+    bodyGeos.push(mkGeo(new THREE.BoxGeometry(1.95, 0.38, 1.38), 0, 2.12, 0));
+    bodyGeos.push(mkGeo(new THREE.CylinderGeometry(0.18, 0.22, 1.45, 8), -0.92, 1.15, 0));
+    bodyGeos.push(mkGeo(new THREE.CylinderGeometry(0.18, 0.22, 1.45, 8), 0.92, 1.15, 0));
+    glowGeos.push(mkGeo(new THREE.BoxGeometry(1.12, 0.72, 0.10), 0, 1.28, 0.58));
+    glowGeos.push(mkGeo(new THREE.BoxGeometry(1.48, 0.22, 0.10), 0, 2.12, 0.71));
+    glowGeos.push(mkGeo(new THREE.BoxGeometry(1.48, 0.22, 0.10), 0, 2.12, -0.71));
+    core = new THREE.Mesh(
+      new THREE.TorusGeometry(0.28, 0.06, 8, 16),
+      new THREE.MeshBasicMaterial({ color: '#d8b4fe' })
+    );
+    core.position.set(0, 2.72, 0);
+  } else if (st.type === 'ammo') {
+    bodyColor = '#334139';
+    // Military ammo footlocker with lid ribs and side handles
+    bodyGeos.push(mkGeo(new THREE.BoxGeometry(1.65, 0.72, 1.05), 0, 0.36, 0));
+    bodyGeos.push(mkGeo(new THREE.BoxGeometry(1.74, 0.26, 1.12), 0, 0.85, 0));
+    bodyGeos.push(mkGeo(new THREE.BoxGeometry(0.16, 0.20, 0.42), -0.88, 0.48, 0));
+    bodyGeos.push(mkGeo(new THREE.BoxGeometry(0.16, 0.20, 0.42), 0.88, 0.48, 0));
+    glowGeos.push(mkGeo(new THREE.BoxGeometry(1.42, 0.10, 0.08), 0, 0.85, 0.58));
+    glowGeos.push(mkGeo(new THREE.BoxGeometry(1.42, 0.10, 0.08), 0, 0.85, -0.58));
+  } else {
+    bodyColor = '#28303d';
+    // Retro-tactical Perk vending cabinet with marquee header & bottle window
+    bodyGeos.push(mkGeo(new THREE.BoxGeometry(1.32, 0.32, 1.08), 0, 0.16, 0));
+    bodyGeos.push(mkGeo(new THREE.BoxGeometry(1.16, 1.78, 0.92), 0, 1.21, 0));
+    bodyGeos.push(mkGeo(new THREE.BoxGeometry(1.30, 0.40, 1.04), 0, 2.24, 0));
+    glowGeos.push(mkGeo(new THREE.BoxGeometry(0.86, 0.84, 0.08), 0, 1.38, 0.48));
+    glowGeos.push(mkGeo(new THREE.BoxGeometry(1.06, 0.24, 0.08), 0, 2.24, 0.54));
+    glowGeos.push(mkGeo(new THREE.BoxGeometry(1.06, 0.24, 0.08), 0, 2.24, -0.54));
+  }
+
+  const bodyMesh = new THREE.Mesh(mergeBucket(bodyGeos), makeModePbrMat(bodyColor, { roughness: 0.58, metalness: 0.42 }, perf));
+  bodyMesh.castShadow = castShadows;
+  bodyMesh.receiveShadow = castShadows;
+  g.add(bodyMesh);
+
+  const glowMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.92 });
+  const glowMesh = new THREE.Mesh(mergeBucket(glowGeos), glowMat);
+  g.add(glowMesh);
+
+  const auraMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.46, side: THREE.DoubleSide, depthWrite: false });
+  const aura = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.55, 24), auraMat);
+  aura.rotation.x = -Math.PI / 2;
+  aura.position.y = 0.06;
+  g.add(aura);
+
+  if (core) g.add(core);
+  return { group: g, aura, core, glowMat };
+}
 
 export class ModeManager {
   constructor(modeId, mapData, scene, options = {}) {
@@ -10,6 +289,9 @@ export class ModeManager {
     this.mapData = mapData;
     this.scene = scene;
     this.zombieBotsCount = options.zombieBots ?? 2;
+    this.perf = Boolean(options.performanceMode);
+    this.castShadows = Boolean(options.castShadows);
+    this.animTime = 0;
 
     this.scores = { blue: 0, red: 0 };
     this.playerKills = 0;
@@ -33,6 +315,8 @@ export class ModeManager {
     // Battle Royale state
     this.storm = null;
     this.lootBoxes = [];
+    this.lootBodyInst = null;
+    this.lootGlowInst = null;
     this.brAliveCount = 16;
     // Zombies state
     this.zombieWave = 1;
@@ -50,43 +334,64 @@ export class ModeManager {
 
   initModeWorld() {
     if (this.modeId === 'domination') {
+      const pylonMat = makeModePbrMat('#334155', { roughness: 0.44, metalness: 0.65 }, this.perf);
       this.zones = this.mapData.dominationZones.map((z) => {
+        const ringMat = createDomRingMat('#cbd5e1');
         const ring = new THREE.Mesh(
-          new THREE.RingGeometry(z.radius - 0.35, z.radius, 28),
-          new THREE.MeshBasicMaterial({ color: '#cbd5e1', side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
+          new THREE.PlaneGeometry(z.radius * 2, z.radius * 2),
+          ringMat
         );
         ring.rotation.x = -Math.PI / 2;
         ring.position.set(z.x, z.y + 0.08, z.z);
         this.scene.add(ring);
 
+        const beamMat = createDomBeamMat('#cbd5e1');
         const beam = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.18, 0.18, 12, 8),
-          new THREE.MeshBasicMaterial({ color: '#cbd5e1', transparent: true, opacity: 0.42 })
+          new THREE.CylinderGeometry(0.14, 0.36, 12.5, 14, 1, true),
+          beamMat
         );
-        beam.position.set(z.x, z.y + 6, z.z);
+        beam.position.set(z.x, z.y + 6.25, z.z);
         this.scene.add(beam);
 
-        return { ...z, owner: 'neutral', progress: 0, ring, beam };
+        const pylonGeo = mergeBucket([
+          mkGeo(new THREE.CylinderGeometry(0.46, 0.62, 0.30, 8), 0, 0.15, 0),
+          mkGeo(new THREE.CylinderGeometry(0.10, 0.16, 2.4, 8), 0, 1.45, 0),
+          mkGeo(new THREE.BoxGeometry(0.44, 0.22, 0.44), 0, 2.68, 0),
+        ]);
+        const pylon = new THREE.Mesh(pylonGeo, pylonMat.clone());
+        pylon.position.set(z.x, z.y, z.z);
+        this.scene.add(pylon);
+
+        return { ...z, owner: 'neutral', progress: 0, ring, beam, pylon };
       });
+      pylonMat.dispose();
     } else if (this.modeId === 'ctf') {
       for (const team of ['blue', 'red']) {
         const home = this.mapData.ctfFlags[team].clone();
-        const pole = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.08, 0.08, 4.2, 6),
-          new THREE.MeshBasicMaterial({ color: '#e2e8f0' })
-        );
-        const cloth = new THREE.Mesh(
-          new THREE.BoxGeometry(1.4, 0.9, 0.1),
-          new THREE.MeshBasicMaterial({ color: team === 'blue' ? '#38bdf8' : '#ef4444' })
-        );
-        cloth.position.set(0.75, 2.8, 0);
+        const mainCol = team === 'blue' ? '#2563eb' : '#dc2626';
+        const accCol = team === 'blue' ? '#38bdf8' : '#fde047';
+
+        const poleGeo = mergeBucket([
+          mkGeo(new THREE.CylinderGeometry(0.32, 0.44, 0.22, 10), 0, 0.11, 0),
+          mkGeo(new THREE.CylinderGeometry(0.06, 0.09, 4.35, 8), 0, 2.28, 0),
+          mkGeo(new THREE.SphereGeometry(0.14, 10, 8), 0, 4.52, 0),
+        ]);
+        const pole = new THREE.Mesh(poleGeo, makeModePbrMat('#cbd5e1', { roughness: 0.30, metalness: 0.85 }, this.perf));
+
+        const clothGeo = new THREE.PlaneGeometry(1.65, 1.0, 14, 5);
+        clothGeo.translate(0.825, 0, 0);
+        const clothMat = createFlagClothMat(mainCol, accCol);
+        const cloth = new THREE.Mesh(clothGeo, clothMat);
+        cloth.position.set(0.04, 3.85, 0);
+
         const baseRing = new THREE.Mesh(
-          new THREE.RingGeometry(1.6, 2.0, 24),
+          new THREE.RingGeometry(1.55, 2.02, 28),
           new THREE.MeshBasicMaterial({
             color: team === 'blue' ? '#38bdf8' : '#ef4444',
             side: THREE.DoubleSide,
             transparent: true,
-            opacity: 0.55,
+            opacity: 0.62,
+            depthWrite: false,
           })
         );
         baseRing.rotation.x = -Math.PI / 2;
@@ -94,7 +399,6 @@ export class ModeManager {
         this.scene.add(baseRing);
 
         const g = new THREE.Group();
-        pole.position.y = 2.1;
         g.add(pole, cloth);
         g.position.copy(home);
         this.scene.add(g);
@@ -104,6 +408,7 @@ export class ModeManager {
           pos: home.clone(),
           carrier: null, // 'player' | BotEntity | null
           mesh: g,
+          clothMat,
           baseRing,
           atHome: true,
           returnTimer: 0,
@@ -111,12 +416,10 @@ export class ModeManager {
       }
     } else if (this.modeId === 'battle_royale') {
       const startR = this.mapData.halfSize * 0.95;
-      const stormGeo = new THREE.CylinderGeometry(startR, startR, 60, 32, 1, true);
-      const stormMat = new THREE.MeshBasicMaterial({
-        color: '#22c55e', transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false,
-      });
+      const stormGeo = new THREE.CylinderGeometry(startR, startR, 64, 48, 1, true);
+      const stormMat = createStormBarrierMat();
       const stormMesh = new THREE.Mesh(stormGeo, stormMat);
-      stormMesh.position.set(0, 26, 0);
+      stormMesh.position.set(0, 28, 0);
       this.scene.add(stormMesh);
       this.storm = {
         mesh: stormMesh,
@@ -128,36 +431,70 @@ export class ModeManager {
         tick: 0.5,
       };
 
-      // Spawn loot boxes with rarity colors
+      // Instanced tactical loot chests (2 draw calls total for ALL chests on the map!)
+      const spots = this.mapData.lootSpots || [];
       const rarities = ['common', 'rare', 'epic', 'legendary'];
       const cols = { common: '#94a3b8', rare: '#22c55e', epic: '#a855f7', legendary: '#eab308' };
-      this.mapData.lootSpots.forEach((pt, idx) => {
-        const rarity = rarities[idx % rarities.length];
-        const box = new THREE.Mesh(
-          new THREE.BoxGeometry(1.15, 0.72, 0.8),
-          new THREE.MeshBasicMaterial({ color: cols[rarity] })
-        );
-        box.position.set(pt[0], (pt[1] || 0) + 0.36, pt[2]);
-        this.scene.add(box);
-        const wPool = WEAPON_CATALOG.filter((w) => w.slot === 'primary' && w.rarity === rarity);
-        const lootWeapon = (wPool.length ? wPool : WEAPON_CATALOG)[idx % Math.max(1, wPool.length || WEAPON_CATALOG.length)];
-        this.lootBoxes.push({ mesh: box, pos: new THREE.Vector3(pt[0], pt[1] || 0, pt[2]), rarity, weaponId: lootWeapon.id, collected: false });
-      });
+      if (spots.length > 0) {
+        const bodyGeo = mergeBucket([
+          mkGeo(new THREE.BoxGeometry(1.16, 0.48, 0.78), 0, 0.24, 0),
+          mkGeo(new THREE.BoxGeometry(1.22, 0.22, 0.84), 0, 0.58, 0),
+          mkGeo(new THREE.BoxGeometry(0.14, 0.72, 0.14), -0.56, 0.36, -0.36),
+          mkGeo(new THREE.BoxGeometry(0.14, 0.72, 0.14), 0.56, 0.36, -0.36),
+          mkGeo(new THREE.BoxGeometry(0.14, 0.72, 0.14), -0.56, 0.36, 0.36),
+          mkGeo(new THREE.BoxGeometry(0.14, 0.72, 0.14), 0.56, 0.36, 0.36),
+          mkGeo(new THREE.BoxGeometry(0.10, 0.14, 0.34), -0.64, 0.38, 0),
+          mkGeo(new THREE.BoxGeometry(0.10, 0.14, 0.34), 0.64, 0.38, 0),
+        ]);
+        const glowGeo = mergeBucket([
+          mkGeo(new THREE.BoxGeometry(1.04, 0.08, 0.08), 0, 0.48, 0.42),
+          mkGeo(new THREE.BoxGeometry(1.04, 0.08, 0.08), 0, 0.48, -0.42),
+          mkGeo(new THREE.BoxGeometry(0.24, 0.18, 0.08), 0, 0.48, 0.44),
+          mkGeo(new THREE.RingGeometry(0.84, 1.02, 18), 0, 0.05, 0, -Math.PI / 2),
+        ]);
+        const bodyMat = makeModePbrMat('#2c3542', { roughness: 0.52, metalness: 0.52 }, this.perf);
+        const glowMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
+        this.lootBodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, spots.length);
+        this.lootGlowInst = new THREE.InstancedMesh(glowGeo, glowMat, spots.length);
+        this.lootBodyInst.castShadow = this.castShadows;
+        this.lootBodyInst.receiveShadow = this.castShadows;
+        this.lootBodyInst.frustumCulled = false;
+        this.lootGlowInst.frustumCulled = false;
+        this.lootBodyInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        this.lootGlowInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+        spots.forEach((pt, idx) => {
+          const rarity = rarities[idx % rarities.length];
+          const wPool = WEAPON_CATALOG.filter((w) => w.slot === 'primary' && w.rarity === rarity);
+          const lootWeapon = (wPool.length ? wPool : WEAPON_CATALOG)[idx % Math.max(1, wPool.length || WEAPON_CATALOG.length)];
+          const pos = new THREE.Vector3(pt[0], pt[1] || 0, pt[2]);
+          const yaw = idx * 0.7;
+          _lootEuler.set(0, yaw, 0);
+          _lootQuat.setFromEuler(_lootEuler);
+          _lootScale.setScalar(1);
+          _lootMat4.compose(pos, _lootQuat, _lootScale);
+          this.lootBodyInst.setMatrixAt(idx, _lootMat4);
+          this.lootGlowInst.setMatrixAt(idx, _lootMat4);
+          _lootColor.set(cols[rarity]);
+          this.lootGlowInst.setColorAt(idx, _lootColor);
+          this.lootBoxes.push({ idx, pos, yaw, rarity, color: cols[rarity], weaponId: lootWeapon.id, collected: false });
+        });
+        this.lootBodyInst.instanceMatrix.needsUpdate = true;
+        this.lootGlowInst.instanceMatrix.needsUpdate = true;
+        if (this.lootGlowInst.instanceColor) this.lootGlowInst.instanceColor.needsUpdate = true;
+        this.scene.add(this.lootBodyInst, this.lootGlowInst);
+      }
     } else if (this.modeId === 'zombies') {
       const zs = this.mapData.zombieStations;
-      const addStation = (st, color, size = [1.8, 1.4, 1.1]) => {
-        const m = new THREE.Mesh(
-          new THREE.BoxGeometry(size[0], size[1], size[2]),
-          new THREE.MeshBasicMaterial({ color })
-        );
-        m.position.set(st.x, st.y + size[1] / 2, st.z);
-        this.scene.add(m);
-        this.zombieStationMeshes.push({ mesh: m, ...st, color });
+      const addStation = (st, color) => {
+        const vis = buildZombieStationVisual(st, color, this.perf, this.castShadows);
+        this.scene.add(vis.group);
+        this.zombieStationMeshes.push({ mesh: vis.group, aura: vis.aura, core: vis.core, glowMat: vis.glowMat, ...st, color });
       };
-      if (zs.mysteryBox) addStation({ ...zs.mysteryBox, type: 'mystery' }, '#eab308', [2.1, 1.1, 1.2]);
-      if (zs.packAPunch) addStation({ ...zs.packAPunch, type: 'pap' }, '#a855f7', [1.8, 2.2, 1.4]);
-      if (zs.ammoCrate) addStation({ ...zs.ammoCrate, type: 'ammo' }, '#38bdf8', [1.6, 1.0, 1.1]);
-      (zs.perks || []).forEach((pk) => addStation({ ...pk, type: 'perk' }, pk.color, [1.2, 2.4, 1.0]));
+      if (zs.mysteryBox) addStation({ ...zs.mysteryBox, type: 'mystery' }, '#eab308');
+      if (zs.packAPunch) addStation({ ...zs.packAPunch, type: 'pap' }, '#a855f7');
+      if (zs.ammoCrate) addStation({ ...zs.ammoCrate, type: 'ammo' }, '#38bdf8');
+      (zs.perks || []).forEach((pk) => addStation({ ...pk, type: 'perk' }, pk.color));
 
       this.zombieWave = 1;
       this.zombiesToSpawn = 6;
@@ -221,13 +558,19 @@ export class ModeManager {
 
   spawnDogtag(pos, kind) {
     const color = kind === 'enemy' ? '#ef4444' : '#38bdf8';
-    const mesh = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.42, 0),
+    const g = new THREE.Group();
+    const plate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.50, 0.06),
+      makeModePbrMat('#cbd5e1', { roughness: 0.25, metalness: 0.85, emissive: color, emissiveIntensity: 0.45 }, this.perf)
+    );
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.36, 0.04, 6, 14),
       new THREE.MeshBasicMaterial({ color })
     );
-    mesh.position.set(pos.x, pos.y + 0.9, pos.z);
-    this.scene.add(mesh);
-    this.dogtags.push({ mesh, pos: pos.clone(), kind, life: 22 });
+    g.add(plate, ring);
+    g.position.set(pos.x, pos.y + 0.95, pos.z);
+    this.scene.add(g);
+    this.dogtags.push({ mesh: g, pos: pos.clone(), kind, life: 22, baseY: pos.y + 0.95 });
   }
 
   spawnPowerup(pos) {
@@ -238,13 +581,20 @@ export class ModeManager {
       { id: 'nuke', label: 'BOMBA NUCLEAR', color: '#a855f7' },
     ];
     const t = types[Math.floor(Math.random() * types.length)];
-    const mesh = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.55, 0),
-      new THREE.MeshBasicMaterial({ color: t.color })
+    const g = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.38, 0),
+      makeModePbrMat(t.color, { roughness: 0.2, metalness: 0.7, emissive: t.color, emissiveIntensity: 0.85 }, this.perf)
     );
-    mesh.position.set(pos.x, pos.y + 1.0, pos.z);
-    this.scene.add(mesh);
-    this.powerups.push({ ...t, mesh, pos: pos.clone(), life: 20 });
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.56, 0.04, 6, 16),
+      new THREE.MeshBasicMaterial({ color: t.color, transparent: true, opacity: 0.85 })
+    );
+    halo.rotation.x = Math.PI / 2;
+    g.add(core, halo);
+    g.position.set(pos.x, pos.y + 1.05, pos.z);
+    this.scene.add(g);
+    this.powerups.push({ ...t, mesh: g, pos: pos.clone(), life: 20, baseY: pos.y + 1.05 });
   }
 
   activateStreak(streakId, { bots, onKillBot, onNotify }) {
@@ -315,6 +665,7 @@ export class ModeManager {
 
   update(dt, { player, bots, combat, onNotify, onEquipLoot, onPowerup, onSpawnZombie }) {
     if (this.matchEnded) return;
+    this.animTime += dt;
 
     this.uavActiveTimer = Math.max(0, this.uavActiveTimer - dt);
     this.instaKillTimer = Math.max(0, this.instaKillTimer - dt);
@@ -371,8 +722,15 @@ export class ModeManager {
         if (z.progress >= 1 && z.owner !== 'blue') { z.owner = 'blue'; onNotify(`ZONA ${z.id} CAPTURADA`); }
         if (z.progress <= -1 && z.owner !== 'red') { z.owner = 'red'; onNotify(`ENEMIGO TOMÓ ZONA ${z.id}`); }
         const col = z.owner === 'blue' ? '#38bdf8' : z.owner === 'red' ? '#ef4444' : '#cbd5e1';
-        z.ring.material.color.set(col);
-        z.beam.material.color.set(col);
+        if (z.ring.material.uniforms) {
+          z.ring.material.uniforms.uTime.value = this.animTime;
+          z.ring.material.uniforms.uColor.value.set(col);
+          z.ring.material.uniforms.uProgress.value = z.progress;
+        }
+        if (z.beam.material.uniforms) {
+          z.beam.material.uniforms.uTime.value = this.animTime;
+          z.beam.material.uniforms.uColor.value.set(col);
+        }
         if (z.owner === 'blue') this.scores.blue += dt * 1.4;
         if (z.owner === 'red') this.scores.red += dt * 1.4;
       }
@@ -493,6 +851,14 @@ export class ModeManager {
 
       fB.mesh.position.copy(fB.pos);
       fR.mesh.position.copy(fR.pos);
+      for (const fl of [fB, fR]) {
+        if (fl.clothMat?.uniforms?.uTime) {
+          fl.clothMat.uniforms.uTime.value = this.animTime;
+        }
+        if (fl.baseRing?.material) {
+          fl.baseRing.material.opacity = 0.45 + 0.22 * Math.sin(this.animTime * 3.2);
+        }
+      }
     }
 
     // Kill Confirmed dogtags
@@ -501,6 +867,9 @@ export class ModeManager {
         const tag = this.dogtags[i];
         tag.life -= dt;
         tag.mesh.rotation.y += dt * 2.8;
+        if (tag.baseY !== undefined) {
+          tag.mesh.position.y = tag.baseY + Math.sin(this.animTime * 3.2 + i) * 0.14;
+        }
         const picked = player.alive && player.pos.distanceTo(tag.pos) < 2.5;
         let botPicked = null;
         for (const b of bots) {
@@ -532,12 +901,15 @@ export class ModeManager {
       if (this.scores.red >= 40) this.endMatch('red');
     }
 
-    // Battle Royale storm & loot
+    // Battle Royale storm & instanced loot chests
     if (this.modeId === 'battle_royale' && this.storm) {
       this.storm.radius = Math.max(this.storm.minRadius, this.storm.radius - this.storm.shrinkRate * dt);
       const scale = this.storm.radius / (this.mapData.halfSize * 0.95);
       this.storm.mesh.scale.set(scale, 1, scale);
-      this.storm.mesh.position.set(this.storm.center.x, 26, this.storm.center.z);
+      this.storm.mesh.position.set(this.storm.center.x, 28, this.storm.center.z);
+      if (this.storm.mesh.material?.uniforms?.uTime) {
+        this.storm.mesh.material.uniforms.uTime.value = this.animTime;
+      }
 
       this.storm.tick -= dt;
       if (this.storm.tick <= 0) {
@@ -555,17 +927,37 @@ export class ModeManager {
         }
       }
 
-      // Loot boxes
+      // Instanced Loot chests (pulse glow by rarity, hide via zero-scale on pickup)
+      let dirtyGlowMat = false;
+      let dirtyBodyMat = false;
+      let dirtyGlowCol = false;
       for (const lb of this.lootBoxes) {
         if (lb.collected) continue;
-        lb.mesh.rotation.y += dt * 1.1;
+        if (this.lootGlowInst) {
+          const pulse = 0.72 + 0.28 * Math.sin(this.animTime * 3.4 + lb.idx * 0.9);
+          _lootColor.set(lb.color).multiplyScalar(lb.rarity === 'legendary' ? pulse * 1.25 : pulse);
+          this.lootGlowInst.setColorAt(lb.idx, _lootColor);
+          dirtyGlowCol = true;
+        }
         if (player.alive && player.pos.distanceTo(lb.pos) < 2.6) {
           lb.collected = true;
-          lb.mesh.visible = false;
+          if (this.lootBodyInst && this.lootGlowInst) {
+            _lootPos.copy(lb.pos);
+            _lootQuat.identity();
+            _lootScale.setScalar(0);
+            _lootMat4.compose(_lootPos, _lootQuat, _lootScale);
+            this.lootBodyInst.setMatrixAt(lb.idx, _lootMat4);
+            this.lootGlowInst.setMatrixAt(lb.idx, _lootMat4);
+            dirtyBodyMat = true;
+            dirtyGlowMat = true;
+          }
           audio.playPickup();
           onEquipLoot(lb);
         }
       }
+      if (dirtyBodyMat && this.lootBodyInst) this.lootBodyInst.instanceMatrix.needsUpdate = true;
+      if (dirtyGlowMat && this.lootGlowInst) this.lootGlowInst.instanceMatrix.needsUpdate = true;
+      if (dirtyGlowCol && this.lootGlowInst?.instanceColor) this.lootGlowInst.instanceColor.needsUpdate = true;
 
       const aliveBots = bots.filter((b) => b.alive).length;
       this.brAliveCount = aliveBots + (player.alive ? 1 : 0);
@@ -574,7 +966,7 @@ export class ModeManager {
       }
     }
 
-    // Zombies waves, powerups & station proximity
+    // Zombies waves, powerups & station proximity/pulse
     if (this.modeId === 'zombies') {
       const aliveZombies = bots.filter((b) => b.isZombie && b.alive).length;
       if (this.zombiesToSpawn > 0) {
@@ -592,11 +984,26 @@ export class ModeManager {
         onNotify(`¡RONDA ${this.zombieWave}!`);
       }
 
+      // Station beacon pulse & floating core rotation
+      for (let i = 0; i < this.zombieStationMeshes.length; i++) {
+        const st = this.zombieStationMeshes[i];
+        const pulse = 0.72 + 0.28 * Math.sin(this.animTime * 2.8 + i * 1.1);
+        if (st.glowMat) st.glowMat.opacity = pulse;
+        if (st.aura) st.aura.material.opacity = 0.28 + 0.26 * pulse;
+        if (st.core) {
+          st.core.rotation.y += dt * 1.9;
+          st.core.position.y = (st.type === 'pap' ? 2.72 : 1.52) + Math.sin(this.animTime * 2.6 + i) * 0.12;
+        }
+      }
+
       // Powerups
       for (let i = this.powerups.length - 1; i >= 0; i--) {
         const pw = this.powerups[i];
         pw.life -= dt;
         pw.mesh.rotation.y += dt * 2.5;
+        if (pw.baseY !== undefined) {
+          pw.mesh.position.y = pw.baseY + Math.sin(this.animTime * 3.5 + i) * 0.16;
+        }
         if (player.alive && player.pos.distanceTo(pw.pos) < 2.6) {
           audio.playPickup();
           onPowerup(pw);
@@ -635,6 +1042,10 @@ export class ModeManager {
       this.scene.remove(z.beam);
       disposeObject3D(z.ring);
       disposeObject3D(z.beam);
+      if (z.pylon) {
+        this.scene.remove(z.pylon);
+        disposeObject3D(z.pylon);
+      }
     }
     for (const fl of [this.flags.blue, this.flags.red]) {
       if (!fl) continue;
@@ -653,10 +1064,17 @@ export class ModeManager {
       this.scene.remove(this.storm.mesh);
       disposeObject3D(this.storm.mesh);
     }
-    for (const lb of this.lootBoxes) {
-      this.scene.remove(lb.mesh);
-      disposeObject3D(lb.mesh);
+    if (this.lootBodyInst) {
+      this.scene.remove(this.lootBodyInst);
+      disposeObject3D(this.lootBodyInst);
+      this.lootBodyInst = null;
     }
+    if (this.lootGlowInst) {
+      this.scene.remove(this.lootGlowInst);
+      disposeObject3D(this.lootGlowInst);
+      this.lootGlowInst = null;
+    }
+    this.lootBoxes.length = 0;
     for (const st of this.zombieStationMeshes) {
       this.scene.remove(st.mesh);
       disposeObject3D(st.mesh);

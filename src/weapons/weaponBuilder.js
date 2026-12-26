@@ -306,8 +306,8 @@ function buildModularGlbWeapon(weaponDef, cfg, mats, options) {
     muzzlePoint: toRootPoint(root, muzzleNode, new THREE.Vector3(0, isP320 ? 0.022 : 0.015, isP320 ? -0.2 : -0.58)),
     opticEyePoint: toRootPoint(root, eyeNode, new THREE.Vector3(0, isP320 ? 0.052 : 0.075, isP320 ? 0.12 : 0.16)),
     ejectionPort: toRootPoint(root, chassis.getObjectByName('eject_point'), new THREE.Vector3(0.036, 0.018, -0.01)),
-    gripLeft: toRootPoint(root, gripLeftNode, new THREE.Vector3(isP320 ? -0.026 : -0.014, isP320 ? -0.064 : -0.028, isP320 ? 0.046 : -0.27)),
-    gripRight: toRootPoint(root, chassis.getObjectByName('grip_right'), new THREE.Vector3(0, -0.066, isP320 ? 0.064 : 0.105)),
+    gripLeft: toRootPoint(root, gripLeftNode, new THREE.Vector3(isP320 ? -0.016 : -0.014, isP320 ? -0.094 : -0.028, isP320 ? 0.056 : -0.27)),
+    gripRight: toRootPoint(root, chassis.getObjectByName('grip_right'), new THREE.Vector3(isP320 ? 0.008 : 0, isP320 ? -0.082 : -0.066, isP320 ? 0.068 : 0.105)),
     laserOrigin: laserNode ? toRootPoint(root, laserNode, new THREE.Vector3()) : null,
     laserBeam,
     flashlightSpot: flashlightNode ? toRootPoint(root, flashlightNode, new THREE.Vector3()) : null,
@@ -367,12 +367,22 @@ function buildMeleeModel(weaponDef, cfg, mats) {
     stampRestPose(animCharm);
   }
 
+  const gripRight = shape === 'axe'
+    ? new THREE.Vector3(0.0, -0.08, 0.12)
+    : shape === 'katana'
+      ? new THREE.Vector3(0.0, -0.018, 0.16)
+      : new THREE.Vector3(0.0, -0.015, 0.12);
+  const gripLeft = shape === 'katana'
+    ? new THREE.Vector3(0.0, -0.024, 0.27)
+    : new THREE.Vector3(-0.32, -0.36, -0.06);
+
   root.userData = {
     muzzlePoint: new THREE.Vector3(0, 0.02, -0.32),
     opticEyePoint: new THREE.Vector3(0, 0.08, 0.1),
     ejectionPort: new THREE.Vector3(0.02, 0.02, 0),
-    gripLeft: new THREE.Vector3(-0.22, -0.24, -0.08),
-    gripRight: new THREE.Vector3(0.0, -0.02, 0.14),
+    gripLeft,
+    gripRight,
+    isTwoHandedMelee: shape === 'katana',
     laserOrigin: null,
     laserBeam: null,
     flashlightSpot: null,
@@ -525,7 +535,7 @@ export function buildWeaponModel(weaponDef, customConfig = null, options = {}) {
     } else {
       animSlide = stampRestPose(addBox(root, recW * 1.02, 0.032, recL * 1.02, mats.barrel, 0, 0.024, -0.005));
     }
-    addBox(root, recW * 0.92, 0.125, 0.046, mats.stock, 0, -0.062, 0.058, 0.26, 0, 0);
+    addBox(root, recW * 0.92, 0.125, 0.046, mats.stock, 0, -0.062, 0.058, -0.26, 0, 0);
     addBox(root, 0.012, 0.006, 0.048, mats.darkMetal, 0, -0.032, 0.005);
   } else {
     const railLen = isSniper ? recL * 0.65 : recL * 0.96;
@@ -533,7 +543,7 @@ export function buildWeaponModel(weaponDef, customConfig = null, options = {}) {
     animBolt = stampRestPose(addBox(root, 0.016, 0.014, 0.05, mats.darkMetal, recW / 2 + 0.006, 0.012, -0.02));
     const gripZ = isBullpup ? -0.03 : 0.09;
     gripRightZ = gripZ;
-    addBox(root, 0.034, 0.12, 0.048, mats.stock, 0, -0.072, gripZ, 0.28, 0, 0);
+    addBox(root, 0.034, 0.12, 0.048, mats.stock, 0, -0.072, gripZ, -0.28, 0, 0);
     addBox(root, 0.014, 0.006, 0.05, mats.darkMetal, 0, -0.04, gripZ - 0.048);
 
     if (bp.carryHandle && opticId === 'iron') {
@@ -610,7 +620,7 @@ export function buildWeaponModel(weaponDef, customConfig = null, options = {}) {
       let mh = isPistol ? 0.10 : bp.magType === 'stick' ? 0.17 : 0.16;
       if (magId === 'extended') mh *= 1.38;
       if (magId === 'fast') mh *= 1.05;
-      const tilt = bp.magType === 'curved' ? -0.22 : isPistol ? 0.26 : -0.05;
+      const tilt = bp.magType === 'curved' ? 0.12 : isPistol ? -0.26 : 0.05;
       const mw = isPistol ? 0.024 : 0.032;
       const md = isPistol ? 0.036 : bp.magType === 'box' ? 0.068 : 0.05;
       addBox(magGroup, mw, mh, md, mats.mag, 0, -mh / 2 - (isPistol ? 0.028 : 0.02), magZ, tilt, 0, 0);
@@ -651,8 +661,8 @@ export function buildWeaponModel(weaponDef, customConfig = null, options = {}) {
 
   let flashlightSpot = null;
   let gripLeft = isPistol
-    ? new THREE.Vector3(-0.024, -0.06, 0.048)
-    : new THREE.Vector3(-0.014, -0.028, -recL / 2 - Math.min(barrelLen * 0.4, 0.14));
+    ? new THREE.Vector3(-0.016, -0.094, 0.056)
+    : new THREE.Vector3(-0.014, -0.028, Math.max(-0.34, -recL / 2 - Math.min(barrelLen * 0.4, 0.14)));
   if (underId !== 'none' || bp.bipod) {
     const ubZ = isPistol ? -0.09 : -recL / 2 - Math.min(barrelLen * 0.45, 0.18);
     if (underId === 'vertical_grip' || underId === 'merc_grip') {
@@ -719,7 +729,7 @@ export function buildWeaponModel(weaponDef, customConfig = null, options = {}) {
     opticEyePoint: new THREE.Vector3(0, opticEyeY, opticMountZ),
     ejectionPort: new THREE.Vector3(recW / 2 + 0.01, 0.016, -0.01),
     gripLeft,
-    gripRight: new THREE.Vector3(0, -0.062, gripRightZ),
+    gripRight: new THREE.Vector3(isPistol ? 0.008 : 0, isPistol ? -0.080 : -0.062, isPistol ? gripRightZ + 0.006 : gripRightZ),
     laserOrigin,
     laserBeam,
     flashlightSpot,

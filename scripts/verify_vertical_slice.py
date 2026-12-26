@@ -68,7 +68,7 @@ def main():
                 return window.__ARCH_STRIKE__.getAssetStats();
             }""")
             print("ASSET STATS:", asset_stats)
-            assert asset_stats["loadedCount"] == 31, f"Expected 31 GLBs loaded, got {asset_stats}"
+            assert asset_stats["loadedCount"] == asset_stats["totalManifestAssets"] and asset_stats["loadedCount"] >= 31, f"Expected all GLBs loaded, got {asset_stats}"
             assert len(asset_stats["failedIds"]) == 0, f"Failed GLBs: {asset_stats['failedIds']}"
             summary["assetStats"] = asset_stats
 

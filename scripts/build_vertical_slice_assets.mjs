@@ -743,8 +743,8 @@ async function buildP320Glb() {
   addSocket(root, 'socket_mag', 0, -0.032, 0.056);
   addSocket(root, 'socket_stock', 0, -0.038, 0.10);
   addSocket(root, 'socket_charm', -0.022, 0.006, 0.025);
-  addSocket(root, 'grip_left', -0.026, -0.064, 0.046);
-  addSocket(root, 'grip_right', 0.0, -0.066, 0.064);
+  addSocket(root, 'grip_left', -0.016, -0.094, 0.056);
+  addSocket(root, 'grip_right', 0.008, -0.082, 0.068);
   addSocket(root, 'eye_point', 0, 0.052, 0.125);
   addSocket(root, 'muzzle_point', 0, 0.022, -0.195);
   addSocket(root, 'eject_point', 0.022, 0.026, -0.008);
@@ -1066,17 +1066,33 @@ async function buildDustArenaPropsGlbs() {
     r.add(partMesh('mesh_steel', gSt, mSteel), partMesh('mesh_terra', gT, mTerra));
   });
 
-  // Desert sun-tarp canopy overhead (8m x 5m)
+  // Desert sun-tarp canopy grounded at y = 0 (height 5.4m, 8m x 5m span, anchored timber posts + steel footings + knee braces)
   await makeProp('prop_dust_canopy', (r) => {
-    const gF = [], gW = [];
-    // Slight draped sag across 3 fabric strips
-    addB(gF, 2.75, 0.06, 4.9, -2.65, 0.06, 0, 0, 0, -0.05);
-    addB(gF, 2.75, 0.06, 4.9, 0, 0.0, 0);
-    addB(gF, 2.75, 0.06, 4.9, 2.65, 0.06, 0, 0, 0, 0.05);
-    for (const z of [-2.4, 2.4]) {
-      addB(gW, 8.2, 0.12, 0.12, 0, 0.08, z);
+    const gF = [], gW = [], gSt = [];
+    // 4 corner timber posts + 4 steel/stone footing baseplates
+    for (const sx of [-3.92, 3.92]) {
+      for (const sz of [-2.38, 2.38]) {
+        addB(gW, 0.18, 5.45, 0.18, sx, 2.725, sz);
+        addB(gSt, 0.36, 0.18, 0.36, sx, 0.09, sz);
+        // Longitudinal & cross diagonal knee braces near top (y = 4.92)
+        const dirX = sx < 0 ? 1 : -1;
+        const dirZ = sz < 0 ? 1 : -1;
+        addB(gW, 0.12, 0.92, 0.12, sx + dirX * 0.34, 4.92, sz, 0, 0, dirX * -0.78);
+        addB(gW, 0.12, 0.92, 0.12, sx, 4.92, sz + dirZ * 0.34, dirZ * 0.78, 0, 0);
+      }
     }
-    r.add(partMesh('mesh_fabric', gF, mFabric), partMesh('mesh_wood', gW, mWood));
+    // 2 longitudinal beams + 3 cross rafters
+    for (const sz of [-2.38, 2.38]) {
+      addB(gW, 8.2, 0.14, 0.14, 0, 5.44, sz);
+    }
+    for (const sx of [-3.85, 0, 3.85]) {
+      addB(gW, 0.12, 0.12, 4.9, sx, 5.46, 0);
+    }
+    // Slight draped sag across 3 fabric strips
+    addB(gF, 2.75, 0.06, 4.9, -2.65, 5.46, 0, 0, 0, -0.05);
+    addB(gF, 2.75, 0.06, 4.9, 0, 5.40, 0);
+    addB(gF, 2.75, 0.06, 4.9, 2.65, 5.46, 0, 0, 0, 0.05);
+    r.add(partMesh('mesh_fabric', gF, mFabric), partMesh('mesh_wood', gW, mWood), partMesh('mesh_steel', gSt, mSteel));
   });
 
   // Sandstone rubble / curb cluster
@@ -1090,6 +1106,429 @@ async function buildDustArenaPropsGlbs() {
   });
 }
 
+// =========================================================================
+// 7. STAGE 2 MODULAR PBR MAP PROPS (27 assets across the 5 other maps)
+// =========================================================================
+async function buildStage2MapPropsGlbs() {
+  const mSand = makeMat('mat_sand', '#c9b185', 0.85, 0.05);
+  const mSandDark = makeMat('mat_sand_dark', '#a6895e', 0.88, 0.05);
+  const mTerra = makeMat('mat_terracotta', '#b56547', 0.82, 0.06);
+  const mWood = makeMat('mat_wood', '#6b4728', 0.80, 0.06);
+  const mCrate = makeMat('mat_crate', '#9b7448', 0.82, 0.08);
+  const mSteel = makeMat('mat_steel', '#5b6573', 0.44, 0.62);
+  const mFabric = makeMat('mat_fabric', '#d6c39c', 0.92, 0.0);
+  const mConc = makeMat('mat_concrete', '#78808a', 0.86, 0.06);
+  const mRust = makeMat('mat_rust', '#7c4c34', 0.64, 0.42);
+  const mWhite = makeMat('mat_white', '#dfd6c7', 0.84, 0.04);
+  const mRoof = makeMat('mat_roof', '#4f5966', 0.78, 0.15);
+  const mBus = makeMat('mat_bus', '#eab308', 0.45, 0.25);
+  const mContB = makeMat('mat_cont_blue', '#2b547e', 0.56, 0.35);
+  const mContR = makeMat('mat_cont_red', '#8b2f2f', 0.56, 0.35);
+  const mYel = makeMat('mat_yellow', '#b5892a', 0.55, 0.32);
+  const mDark = makeMat('mat_dark', '#1f2630', 0.48, 0.68);
+  const mFoliage = makeMat('mat_foliage', '#3b6a37', 0.88, 0.0);
+  const mGlass = makeMat('mat_glass', '#3b6a94', 0.12, 0.82);
+  const mEmWarm = makeMat('mat_emissive_warm', '#ffe49e', 0.2, 0.0, { emissive: '#fde047', emissiveIntensity: 1.1 });
+  const mEmCyan = makeMat('mat_emissive_cyan', '#67e8f9', 0.2, 0.0, { emissive: '#22d3ee', emissiveIntensity: 1.2 });
+  const mHazard = makeMat('mat_hazard', '#eab308', 0.62, 0.18);
+
+  const makeMapProp = async (id, folder, category, fn, maxTris = 2500) => {
+    const r = new THREE.Group();
+    r.name = id;
+    fn(r);
+    await exportGlb(id, `props/${folder}/${id}.glb`, r, {
+      category,
+      extra: { budgetMaxTris: maxTris },
+    });
+  };
+
+  // --- NUKETOWN 2099 (7 props) ---
+  await makeMapProp('prop_nuke_window', 'nuketown', 'prop_nuketown', (r) => {
+    const gW = [], gG = [], gD = [];
+    addB(gW, 2.1, 0.18, 0.30, 0, -0.02, 0); // Sill
+    addB(gW, 2.0, 0.16, 0.24, 0, 1.56, 0); // Header
+    addB(gW, 0.14, 1.62, 0.20, -0.92, 0.77, 0);
+    addB(gW, 0.14, 1.62, 0.20, 0.92, 0.77, 0);
+    addB(gD, 1.72, 0.06, 0.14, 0, 0.77, 0.03); // Cross mullion
+    addB(gD, 0.06, 1.48, 0.14, 0, 0.77, 0.03);
+    addB(gG, 1.72, 1.48, 0.08, 0, 0.77, -0.02);
+    r.add(partMesh('mesh_white', gW, mWhite), partMesh('mesh_dark', gD, mDark), partMesh('mesh_glass', gG, mGlass));
+  });
+
+  await makeMapProp('prop_nuke_doorframe', 'nuketown', 'prop_nuketown', (r) => {
+    const gW = [], gR = [], gD = [];
+    addB(gW, 0.32, 3.65, 0.34, -1.78, 1.825, 0);
+    addB(gW, 0.32, 3.65, 0.34, 1.78, 1.825, 0);
+    addB(gW, 3.88, 0.30, 0.40, 0, 3.65, 0);
+    addB(gR, 4.15, 0.18, 1.15, 0, 3.82, 0.45, 0.14); // Porch awning
+    addB(gD, 0.10, 0.90, 0.10, -1.78, 3.35, 0.42, 0.75);
+    addB(gD, 0.10, 0.90, 0.10, 1.78, 3.35, 0.42, 0.75);
+    r.add(partMesh('mesh_white', gW, mWhite), partMesh('mesh_roof', gR, mRoof), partMesh('mesh_dark', gD, mDark));
+  });
+
+  // Sized to exact Nuketown school bus footprint (3.2 x 2.8 x 12.0)
+  await makeMapProp('prop_nuke_bus_details', 'nuketown', 'prop_nuketown', (r) => {
+    const gD = [], gSt = [], gG = [], gEm = [], gY = [];
+    // 4 tires + steel rims
+    for (const sx of [-1.52, 1.52]) {
+      for (const sz of [-3.8, 3.6]) {
+        addC(gD, 0.56, 0.56, 0.34, 12, sx, 0.56, sz, 0, 0, Math.PI / 2);
+        addC(gSt, 0.28, 0.28, 0.38, 10, sx, 0.56, sz, 0, 0, Math.PI / 2);
+      }
+    }
+    // Front & rear bumpers + grille
+    addB(gD, 3.36, 0.32, 0.32, 0, 0.58, -6.08);
+    addB(gD, 3.36, 0.32, 0.30, 0, 0.58, 6.08);
+    addB(gD, 2.1, 0.82, 0.16, 0, 1.24, -6.04);
+    for (let y = 0.96; y <= 1.52; y += 0.18) addB(gSt, 1.9, 0.06, 0.20, 0, y, -6.07);
+    // Windshield + rear glass + side windows
+    addB(gG, 2.9, 0.92, 0.10, 0, 2.12, -6.02);
+    addB(gG, 2.6, 0.82, 0.10, 0, 2.12, 6.02);
+    for (let sz = -4.2; sz <= 4.2; sz += 1.68) {
+      addB(gG, 0.08, 0.72, 1.28, -1.61, 2.08, sz);
+      addB(gG, 0.08, 0.72, 1.28, 1.61, 2.08, sz);
+    }
+    // Side rub rails + roof escape hatches
+    for (const sx of [-1.62, 1.62]) {
+      addB(gD, 0.06, 0.10, 11.8, sx, 1.38, 0);
+      addB(gD, 0.06, 0.09, 11.8, sx, 0.94, 0);
+    }
+    addB(gY, 0.92, 0.12, 0.92, 0, 2.86, -2.4);
+    addB(gY, 0.92, 0.12, 0.92, 0, 2.86, 2.2);
+    // Headlights & marker lamps
+    for (const sx of [-1.22, 1.22]) {
+      addC(gEm, 0.16, 0.16, 0.08, 10, sx, 1.22, -6.08, Math.PI / 2);
+      addC(gEm, 0.10, 0.10, 0.08, 8, sx, 2.58, -6.06, Math.PI / 2);
+    }
+    r.add(
+      partMesh('mesh_dark', gD, mDark),
+      partMesh('mesh_steel', gSt, mSteel),
+      partMesh('mesh_glass', gG, mGlass),
+      partMesh('mesh_emissive_warm', gEm, mEmWarm),
+      partMesh('mesh_bus', gY, mBus)
+    );
+  });
+
+  // Sized to exact Nuketown blue moving truck footprint (3.6 x 3.1 x 10.2)
+  await makeMapProp('prop_nuke_truck_details', 'nuketown', 'prop_nuketown', (r) => {
+    const gD = [], gSt = [], gG = [], gEm = [], gB = [];
+    for (const sx of [-1.72, 1.72]) {
+      for (const sz of [-3.3, 3.0]) {
+        addC(gD, 0.58, 0.58, 0.38, 12, sx, 0.58, sz, 0, 0, Math.PI / 2);
+        addC(gSt, 0.28, 0.28, 0.42, 10, sx, 0.58, sz, 0, 0, Math.PI / 2);
+      }
+    }
+    // Cab nose, bumpers & roll-up rear shutter ribs
+    addB(gB, 3.3, 1.15, 0.85, 0, 0.96, -5.28);
+    addB(gSt, 3.74, 0.30, 0.34, 0, 0.52, -5.66);
+    addB(gSt, 3.72, 0.28, 0.36, 0, 0.52, 5.20);
+    addB(gD, 2.1, 0.62, 0.14, 0, 1.05, -5.70);
+    addB(gG, 2.95, 0.88, 0.10, 0, 2.12, -5.12);
+    addB(gG, 0.08, 0.72, 1.45, -1.81, 2.08, -3.5);
+    addB(gG, 0.08, 0.72, 1.45, 1.81, 2.08, -3.5);
+    for (let y = 0.85; y <= 2.75; y += 0.38) addB(gSt, 3.0, 0.06, 0.10, 0, y, 5.14);
+    for (const sx of [-1.26, 1.26]) {
+      addB(gEm, 0.34, 0.20, 0.08, sx, 1.12, -5.72);
+    }
+    r.add(
+      partMesh('mesh_dark', gD, mDark),
+      partMesh('mesh_steel', gSt, mSteel),
+      partMesh('mesh_glass', gG, mGlass),
+      partMesh('mesh_emissive_warm', gEm, mEmWarm),
+      partMesh('mesh_cont_blue', gB, mContB)
+    );
+  });
+
+  await makeMapProp('prop_nuke_fence', 'nuketown', 'prop_nuketown', (r) => {
+    const gW = [];
+    addB(gW, 4.0, 0.10, 0.09, 0, 0.42, 0);
+    addB(gW, 4.0, 0.10, 0.09, 0, 1.08, 0);
+    for (let x = -1.9; x <= 1.91; x += 0.475) {
+      addB(gW, 0.12, 1.38, 0.07, x, 0.69, 0);
+    }
+    r.add(partMesh('mesh_white', gW, mWhite));
+  });
+
+  await makeMapProp('prop_nuke_lamp', 'nuketown', 'prop_nuketown', (r) => {
+    const gD = [], gEm = [];
+    addC(gD, 0.20, 0.26, 0.45, 8, 0, 0.225, 0, 0, 0, 0);
+    addC(gD, 0.07, 0.11, 5.8, 8, 0, 3.1, 0, 0, 0, 0);
+    addB(gD, 0.12, 0.12, 1.15, 0, 5.95, 0.52);
+    addB(gD, 0.46, 0.10, 0.52, 0, 5.86, 1.02);
+    addB(gEm, 0.34, 0.14, 0.38, 0, 5.76, 1.02);
+    r.add(partMesh('mesh_dark', gD, mDark), partMesh('mesh_emissive_warm', gEm, mEmWarm));
+  });
+
+  await makeMapProp('prop_nuke_tree', 'nuketown', 'prop_nuketown', (r) => {
+    const gW = [], gF = [];
+    addC(gW, 0.22, 0.34, 3.2, 7, 0, 1.6, 0, 0, 0, 0);
+    gF.push(normalizeGeo(new THREE.DodecahedronGeometry(1.75, 0), makeTransform(0, 4.1, 0)));
+    gF.push(normalizeGeo(new THREE.DodecahedronGeometry(1.25, 0), makeTransform(0.9, 3.6, 0.4)));
+    gF.push(normalizeGeo(new THREE.DodecahedronGeometry(1.15, 0), makeTransform(-0.85, 3.7, -0.5)));
+    r.add(partMesh('mesh_wood', gW, mWood), partMesh('mesh_foliage', gF, mFoliage));
+  });
+
+  // --- SHIPMENT YARD (4 props) ---
+  // Unit 1x1x1 open-ended frame so it scales onto both closed & walk-through containers cleanly
+  await makeMapProp('prop_ship_container_trim', 'shipment', 'prop_shipment', (r) => {
+    const gD = [];
+    for (const sx of [-0.502, 0.502]) {
+      for (const sz of [-0.502, 0.502]) {
+        addB(gD, 0.042, 1.03, 0.042, sx, 0.50, sz);
+      }
+      addB(gD, 0.036, 0.055, 1.03, sx, 0.985, 0);
+      addB(gD, 0.036, 0.055, 1.03, sx, 0.03, 0);
+      for (const rz of [-0.30, 0.0, 0.30]) {
+        addB(gD, 0.022, 0.92, 0.024, sx, 0.50, rz);
+      }
+    }
+    for (const sz of [-0.502, 0.502]) {
+      addB(gD, 1.03, 0.055, 0.036, 0, 0.985, sz);
+    }
+    r.add(partMesh('mesh_dark', gD, mDark));
+  });
+
+  await makeMapProp('prop_ship_floodlight', 'shipment', 'prop_shipment', (r) => {
+    const gSt = [], gD = [], gEm = [];
+    addB(gSt, 0.85, 0.55, 0.85, 0, 0.275, 0);
+    addC(gSt, 0.12, 0.20, 9.2, 8, 0, 4.9, 0, 0, 0, 0);
+    addB(gD, 2.2, 0.16, 0.18, 0, 9.55, 0);
+    for (const lx of [-0.75, 0, 0.75]) {
+      addB(gD, 0.48, 0.32, 0.26, lx, 9.48, 0.16, 0.38);
+      addB(gEm, 0.40, 0.22, 0.06, lx, 9.43, 0.29, 0.38);
+    }
+    r.add(partMesh('mesh_steel', gSt, mSteel), partMesh('mesh_dark', gD, mDark), partMesh('mesh_emissive_warm', gEm, mEmWarm));
+  });
+
+  await makeMapProp('prop_ship_pallet', 'shipment', 'prop_shipment', (r) => {
+    const gW = [], gC = [];
+    addB(gW, 1.4, 0.14, 1.1, 0, 0.07, 0);
+    addB(gC, 0.62, 0.46, 0.52, -0.32, 0.37, -0.18);
+    addB(gC, 0.58, 0.56, 0.54, 0.30, 0.42, 0.16);
+    addB(gW, 0.44, 0.34, 0.44, -0.20, 0.76, 0.22, 0, 0.28);
+    r.add(partMesh('mesh_wood', gW, mWood), partMesh('mesh_crate', gC, mCrate));
+  });
+
+  await makeMapProp('prop_ship_sign', 'shipment', 'prop_shipment', (r) => {
+    const gSt = [], gH = [];
+    addC(gSt, 0.12, 0.15, 0.95, 8, 0, 0.475, 0, 0, 0, 0);
+    addC(gH, 0.14, 0.14, 0.22, 8, 0, 0.72, 0, 0, 0, 0);
+    addB(gSt, 0.08, 1.65, 0.08, 0, 1.65, 0);
+    addB(gH, 0.72, 0.48, 0.08, 0, 2.35, 0.04);
+    r.add(partMesh('mesh_steel', gSt, mSteel), partMesh('mesh_hazard', gH, mHazard));
+  });
+
+  // --- RUST FOUNDRY (4 props) ---
+  await makeMapProp('prop_rust_truss', 'rust', 'prop_rust', (r) => {
+    const gSt = [], gRu = [];
+    addB(gSt, 4.0, 0.16, 0.16, 0, 3.92, 0);
+    addB(gSt, 4.0, 0.16, 0.16, 0, 0.08, 0);
+    addB(gRu, 0.16, 5.4, 0.16, 0, 2.0, 0, 0, 0, 0.78);
+    addB(gRu, 0.16, 5.4, 0.16, 0, 2.0, 0, 0, 0, -0.78);
+    addB(gSt, 0.14, 4.0, 0.14, -1.94, 2.0, 0);
+    addB(gSt, 0.14, 4.0, 0.14, 1.94, 2.0, 0);
+    r.add(partMesh('mesh_steel', gSt, mSteel), partMesh('mesh_rust', gRu, mRust));
+  });
+
+  await makeMapProp('prop_rust_pipe', 'rust', 'prop_rust', (r) => {
+    const gSt = [], gR = [];
+    addC(gSt, 0.34, 0.34, 4.0, 10, 0, 0.68, 0, 0, 0, Math.PI / 2);
+    for (const px of [-1.85, 0, 1.85]) {
+      addC(gSt, 0.44, 0.44, 0.14, 10, px, 0.68, 0, 0, 0, Math.PI / 2);
+      addB(gSt, 0.20, 0.52, 0.20, px, 0.26, 0);
+    }
+    // Red industrial handwheel valve
+    addC(gR, 0.06, 0.06, 0.42, 8, 0.55, 1.08, 0, 0, 0, 0);
+    gR.push(normalizeGeo(new THREE.TorusGeometry(0.24, 0.04, 6, 12), makeTransform(0.55, 1.30, 0, Math.PI / 2)));
+    r.add(partMesh('mesh_steel', gSt, mSteel), partMesh('mesh_cont_red', gR, mContR));
+  });
+
+  await makeMapProp('prop_rust_tank_cap', 'rust', 'prop_rust', (r) => {
+    const gSt = [], gRu = [];
+    addC(gRu, 2.4, 2.4, 0.45, 14, 0, 0.22, 0, 0, 0, 0);
+    addC(gSt, 1.65, 2.25, 0.65, 14, 0, 0.72, 0, 0, 0, 0);
+    addC(gSt, 0.16, 0.16, 1.5, 8, 0.9, 1.35, 0.5, 0, 0, 0);
+    addC(gSt, 0.30, 0.30, 0.18, 10, -0.8, 1.08, -0.4, 0, 0, 0);
+    gSt.push(normalizeGeo(new THREE.TorusGeometry(2.15, 0.055, 6, 16), makeTransform(0, 1.15, 0, Math.PI / 2)));
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      addB(gSt, 0.08, 0.85, 0.08, Math.cos(a) * 2.15, 0.75, Math.sin(a) * 2.15);
+    }
+    r.add(partMesh('mesh_steel', gSt, mSteel), partMesh('mesh_rust', gRu, mRust));
+  });
+
+  await makeMapProp('prop_rust_smokestack', 'rust', 'prop_rust', (r) => {
+    const gRu = [], gSt = [], gY = [];
+    addC(gRu, 0.68, 1.05, 10.5, 12, 0, 5.25, 0, 0, 0, 0);
+    addC(gSt, 0.78, 0.78, 0.32, 12, 0, 10.35, 0, 0, 0, 0);
+    addC(gY, 0.74, 0.78, 0.85, 12, 0, 8.75, 0, 0, 0, 0);
+    addC(gY, 0.82, 0.86, 0.72, 12, 0, 6.2, 0, 0, 0, 0);
+    r.add(partMesh('mesh_rust', gRu, mRust), partMesh('mesh_steel', gSt, mSteel), partMesh('mesh_yellow', gY, mYel));
+  });
+
+  // --- MIRAGE KASBAH (5 props) ---
+  await makeMapProp('prop_mirage_arch', 'mirage', 'prop_mirage', (r) => {
+    const gW = [], gT = [];
+    addB(gW, 0.90, 5.8, 2.2, -3.35, 2.9, 0);
+    addB(gW, 0.90, 5.8, 2.2, 3.35, 2.9, 0);
+    addB(gT, 1.08, 0.36, 2.4, -3.35, 0.18, 0);
+    addB(gT, 1.08, 0.36, 2.4, 3.35, 0.18, 0);
+    for (let i = 0; i < 7; i++) {
+      const a = Math.PI * (0.08 + 0.84 * (i / 6));
+      const x = Math.cos(a) * 2.95;
+      const y = 4.3 + Math.sin(a) * 1.45;
+      addB(i % 2 === 0 ? gW : gT, 1.12, 0.48, 2.15, x, y, 0, 0, 0, a - Math.PI / 2);
+    }
+    addB(gW, 8.1, 0.56, 2.35, 0, 6.02, 0);
+    addB(gT, 8.4, 0.24, 2.55, 0, 6.40, 0);
+    r.add(partMesh('mesh_white', gW, mWhite), partMesh('mesh_terracotta', gT, mTerra));
+  });
+
+  await makeMapProp('prop_mirage_balcony', 'mirage', 'prop_mirage', (r) => {
+    const gW = [], gWd = [];
+    addB(gW, 5.2, 0.28, 1.55, 0, 0.14, 0.65);
+    addB(gWd, 5.2, 0.10, 0.10, 0, 1.18, 1.38);
+    for (let x = -2.4; x <= 2.41; x += 0.6) {
+      addB(gWd, 0.08, 1.0, 0.08, x, 0.68, 1.38);
+      addB(gWd, 0.22, 0.28, 1.15, x, -0.10, 0.52); // Corbel support
+    }
+    // Mashrabiya lattice bars
+    for (let x = -2.1; x <= 2.11; x += 0.6) {
+      addB(gWd, 0.05, 0.82, 0.05, x, 0.68, 1.36, 0, 0, 0.45);
+      addB(gWd, 0.05, 0.82, 0.05, x, 0.68, 1.36, 0, 0, -0.45);
+    }
+    r.add(partMesh('mesh_white', gW, mWhite), partMesh('mesh_wood', gWd, mWood));
+  });
+
+  // Grounded Kasbah market canopy at y = 0 (4 timber posts + stone footings + braces + awning at y = 4.5m)
+  await makeMapProp('prop_mirage_canopy', 'mirage', 'prop_mirage', (r) => {
+    const gWd = [], gF = [], gT = [], gW = [];
+    for (const sx of [-3.4, 3.4]) {
+      for (const sz of [-1.85, 1.85]) {
+        addB(gWd, 0.16, 4.5, 0.16, sx, 2.25, sz);
+        addB(gW, 0.34, 0.20, 0.34, sx, 0.10, sz);
+        const dx = sx < 0 ? 1 : -1;
+        const dz = sz < 0 ? 1 : -1;
+        addB(gWd, 0.10, 0.78, 0.10, sx + dx * 0.28, 4.02, sz, 0, 0, dx * -0.78);
+        addB(gWd, 0.10, 0.78, 0.10, sx, 4.02, sz + dz * 0.28, dz * 0.78, 0, 0);
+      }
+    }
+    for (const sz of [-1.85, 1.85]) addB(gWd, 7.1, 0.12, 0.12, 0, 4.52, sz);
+    for (let i = 0; i < 4; i++) {
+      const x = -2.55 + i * 1.7;
+      addB(i % 2 === 0 ? gF : gT, 1.72, 0.08, 4.0, x, 4.58 + (i % 2 === 0 ? 0.04 : 0), 0);
+    }
+    r.add(
+      partMesh('mesh_wood', gWd, mWood),
+      partMesh('mesh_white', gW, mWhite),
+      partMesh('mesh_fabric', gF, mFabric),
+      partMesh('mesh_terracotta', gT, mTerra)
+    );
+  });
+
+  await makeMapProp('prop_mirage_stall', 'mirage', 'prop_mirage', (r) => {
+    const gWd = [], gF = [], gT = [];
+    addB(gWd, 3.2, 0.96, 1.25, 0, 0.48, 0);
+    addB(gF, 3.3, 0.08, 1.35, 0, 1.00, 0);
+    addC(gT, 0.26, 0.18, 0.42, 8, -0.9, 1.24, 0, 0, 0, 0);
+    addC(gT, 0.22, 0.15, 0.34, 8, -0.35, 1.20, 0.15, 0, 0, 0);
+    addB(gF, 0.68, 0.34, 0.56, 0.75, 1.20, 0, 0, 0.2);
+    r.add(partMesh('mesh_wood', gWd, mWood), partMesh('mesh_fabric', gF, mFabric), partMesh('mesh_terracotta', gT, mTerra));
+  });
+
+  await makeMapProp('prop_mirage_lantern', 'mirage', 'prop_mirage', (r) => {
+    const gD = [], gEm = [];
+    addC(gD, 0.18, 0.24, 0.36, 8, 0, 0.18, 0, 0, 0, 0);
+    addC(gD, 0.06, 0.08, 4.1, 8, 0, 2.25, 0, 0, 0, 0);
+    addB(gD, 0.44, 0.08, 0.44, 0, 4.32, 0);
+    addB(gD, 0.32, 0.08, 0.32, 0, 4.86, 0);
+    addB(gEm, 0.26, 0.44, 0.26, 0, 4.58, 0);
+    r.add(partMesh('mesh_dark', gD, mDark), partMesh('mesh_emissive_warm', gEm, mEmWarm));
+  });
+
+  // --- BLACKOUT ISLAND (7 props) ---
+  await makeMapProp('prop_bo_radar_base', 'blackout', 'prop_blackout', (r) => {
+    const gCo = [], gSt = [];
+    addC(gCo, 2.35, 2.65, 1.0, 10, 0, 0.5, 0, 0, 0, 0);
+    addC(gSt, 1.15, 1.45, 1.6, 10, 0, 1.8, 0, 0, 0, 0);
+    addC(gSt, 1.55, 1.55, 0.28, 12, 0, 2.7, 0, 0, 0, 0);
+    r.add(partMesh('mesh_concrete', gCo, mConc), partMesh('mesh_steel', gSt, mSteel));
+  });
+
+  // Rotating radar dish (kept out of static merge and rotated by fpsEngine.js)
+  await makeMapProp('prop_bo_radar_dish', 'blackout', 'prop_blackout', (r) => {
+    const gSt = [], gD = [], gCy = [];
+    addB(gSt, 1.4, 2.6, 1.2, 0, 1.3, 0);
+    addB(gSt, 8.8, 1.9, 0.48, 0, 2.7, 1.1);
+    addB(gD, 8.2, 1.45, 0.24, 0, 2.7, 1.35);
+    addB(gSt, 0.22, 0.22, 3.4, -2.4, 2.7, 2.6, 0, -0.35);
+    addB(gSt, 0.22, 0.22, 3.4, 2.4, 2.7, 2.6, 0, 0.35);
+    addC(gCy, 0.28, 0.28, 0.45, 8, 0, 4.1, 0, 0, 0, 0);
+    addC(gD, 0.34, 0.34, 0.14, 8, 0, 3.82, 0, 0, 0, 0);
+    r.add(partMesh('mesh_steel', gSt, mSteel), partMesh('mesh_dark', gD, mDark), partMesh('mesh_emissive_cyan', gCy, mEmCyan));
+  });
+
+  await makeMapProp('prop_bo_hangar_truss', 'blackout', 'prop_blackout', (r) => {
+    const gSt = [], gEm = [];
+    addB(gSt, 0.36, 6.2, 0.36, -6.95, 3.1, 0);
+    addB(gSt, 0.36, 6.2, 0.36, 6.95, 3.1, 0);
+    addB(gSt, 14.3, 0.42, 0.38, 0, 6.22, 0);
+    addB(gSt, 7.2, 0.26, 0.26, -3.4, 6.72, 0, 0, 0, 0.18);
+    addB(gSt, 7.2, 0.26, 0.26, 3.4, 6.72, 0, 0, 0, -0.18);
+    addB(gEm, 3.6, 0.14, 0.26, 0, 5.95, 0);
+    r.add(partMesh('mesh_steel', gSt, mSteel), partMesh('mesh_emissive_warm', gEm, mEmWarm));
+  });
+
+  await makeMapProp('prop_bo_fuel_tank', 'blackout', 'prop_blackout', (r) => {
+    const gSt = [], gR = [], gD = [];
+    addC(gR, 1.55, 1.55, 7.2, 12, 0, 2.25, 0, 0, 0, Math.PI / 2);
+    addC(gSt, 1.62, 1.62, 0.22, 12, -2.4, 2.25, 0, 0, 0, Math.PI / 2);
+    addC(gSt, 1.62, 1.62, 0.22, 12, 2.4, 2.25, 0, 0, 0, Math.PI / 2);
+    addB(gD, 0.65, 1.15, 2.6, -2.4, 0.58, 0);
+    addB(gD, 0.65, 1.15, 2.6, 2.4, 0.58, 0);
+    addC(gSt, 0.28, 0.28, 0.55, 8, 0, 3.92, 0, 0, 0, 0);
+    r.add(partMesh('mesh_steel', gSt, mSteel), partMesh('mesh_cont_red', gR, mContR), partMesh('mesh_dark', gD, mDark));
+  });
+
+  // Watchtower canopy + rails (open on +X side where ramp attaches!)
+  await makeMapProp('prop_bo_watchtower_top', 'blackout', 'prop_blackout', (r) => {
+    const gSt = [], gR = [], gEm = [];
+    for (const sx of [-2.35, 2.35]) {
+      for (const sz of [-2.35, 2.35]) {
+        addB(gSt, 0.18, 2.9, 0.18, sx, 1.45, sz);
+      }
+    }
+    // 3-sided safety rails (north, south, west) — open east (+X) for ramp!
+    addB(gSt, 4.85, 0.10, 0.10, 0, 1.05, -2.38);
+    addB(gSt, 4.85, 0.10, 0.10, 0, 1.05, 2.38);
+    addB(gSt, 0.10, 0.10, 4.85, -2.38, 1.05, 0);
+    addB(gSt, 4.85, 0.08, 0.08, 0, 0.56, -2.38);
+    addB(gSt, 4.85, 0.08, 0.08, 0, 0.56, 2.38);
+    addB(gSt, 0.08, 0.08, 4.85, -2.38, 0.56, 0);
+    addB(gR, 5.4, 0.24, 5.4, 0, 2.98, 0);
+    addB(gEm, 0.45, 0.22, 0.22, 2.45, 2.72, 0);
+    r.add(partMesh('mesh_steel', gSt, mSteel), partMesh('mesh_roof', gR, mRoof), partMesh('mesh_emissive_warm', gEm, mEmWarm));
+  });
+
+  // Low-poly pine tree for InstancedMesh (1 wood mesh + 1 foliage mesh)
+  await makeMapProp('prop_bo_pine_tree', 'blackout', 'prop_blackout', (r) => {
+    const gW = [], gF = [];
+    addC(gW, 0.22, 0.34, 2.6, 6, 0, 1.3, 0, 0, 0, 0);
+    addC(gF, 0.05, 2.1, 3.2, 7, 0, 3.6, 0, 0, 0, 0);
+    addC(gF, 0.05, 1.65, 2.9, 7, 0, 5.4, 0, 0, 0, 0);
+    addC(gF, 0.05, 1.15, 2.3, 7, 0, 7.0, 0, 0, 0, 0);
+    r.add(partMesh('mesh_trunk', gW, mWood), partMesh('mesh_foliage', gF, mFoliage));
+  });
+
+  // Low-poly boulder cluster for InstancedMesh
+  await makeMapProp('prop_bo_rock', 'blackout', 'prop_blackout', (r) => {
+    const gCo = [];
+    gCo.push(normalizeGeo(new THREE.DodecahedronGeometry(1.15, 0), makeTransform(0, 0.65, 0, 0.2, 0.4, 0, 1.2, 0.85, 1.0)));
+    gCo.push(normalizeGeo(new THREE.DodecahedronGeometry(0.75, 0), makeTransform(0.85, 0.38, 0.35, 0.1, 1.2, 0.2, 1.0, 0.72, 0.9)));
+    r.add(partMesh('mesh_rock', gCo, mConc));
+  });
+}
+
 async function main() {
   ensureDir(OUT_ROOT);
   await buildSoldierGlb();
@@ -1098,10 +1537,11 @@ async function main() {
   await buildP320Glb();
   await buildAttachmentsGlbs();
   await buildDustArenaPropsGlbs();
+  await buildStage2MapPropsGlbs();
 
   const totalSizeKB = +manifestEntries.reduce((acc, e) => acc + e.sizeKB, 0).toFixed(2);
   const manifest = {
-    version: '2.0-vertical-slice',
+    version: '2.0-stage2',
     generatedBy: 'scripts/build_vertical_slice_assets.mjs',
     license: 'MIT',
     totalAssets: manifestEntries.length,

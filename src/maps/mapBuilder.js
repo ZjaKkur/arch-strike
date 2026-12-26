@@ -100,6 +100,20 @@ function makeTileTexture(key, base, accent, pattern = 'grid', texSize = 256, ani
       ctx.fillStyle = i % 2 === 0 ? accent : 'rgba(0,0,0,0.08)';
       ctx.fillRect(hash01(i * 23.17 + 3.4) * size, hash01(i * 61.89 + 1.9) * size, 4 * s, 8 * s);
     }
+  } else if (pattern === 'hazard') {
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = accent;
+    const stripe = 36 * s;
+    for (let x = -size; x < size * 2; x += stripe * 2) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + stripe, 0);
+      ctx.lineTo(x + stripe - size, size);
+      ctx.lineTo(x - size, size);
+      ctx.closePath();
+      ctx.fill();
+    }
   } else {
     ctx.strokeStyle = accent;
     ctx.lineWidth = 3 * s;
@@ -172,6 +186,7 @@ class MapBuilderCtx {
     this.waypoints = [];
     this.props = [];
     this.detailProps = [];
+    this.animatedObjects = [];
     this.dustParticles = null;
     this.teamSpawns = { blue: [], red: [] };
     this.ffaSpawns = [];
@@ -209,6 +224,18 @@ class MapBuilderCtx {
       steel: makeMat('steel', '#5b6573', '#374151', 'grid', mOpts({ metalness: 0.62, roughness: 0.38 })),
       woodDoor: makeMat('woodDoor', '#6b4728', '#422914', 'crate', mOpts()),
       fabric: makeMat('fabric', '#d6c39c', '#bda77e', 'grid', mOpts({ roughness: 0.92, metalness: 0.0 })),
+      darkMetal: perf
+        ? new THREE.MeshLambertMaterial({ color: '#1f2630' })
+        : new THREE.MeshStandardMaterial({ color: '#1f2630', roughness: 0.48, metalness: 0.68 }),
+      foliage: perf
+        ? new THREE.MeshLambertMaterial({ color: '#3b6a37' })
+        : new THREE.MeshStandardMaterial({ color: '#3b6a37', roughness: 0.88, metalness: 0.0 }),
+      glass: perf
+        ? new THREE.MeshLambertMaterial({ color: '#264a73' })
+        : new THREE.MeshStandardMaterial({ color: '#3b6a94', roughness: 0.12, metalness: 0.82 }),
+      emissiveWarm: new THREE.MeshBasicMaterial({ color: '#fde68a' }),
+      emissiveCyan: new THREE.MeshBasicMaterial({ color: '#22d3ee' }),
+      hazard: makeMat('hazard', '#eab308', '#18181b', 'hazard', mOpts({ roughness: 0.62, metalness: 0.18 })),
       windowGlass: new THREE.MeshBasicMaterial({ color: '#1e3a5f', transparent: true, opacity: 0.5 }),
     };
   }
@@ -248,6 +275,9 @@ class MapBuilderCtx {
       if (typeof opts.scale === 'number') clone.scale.setScalar(opts.scale);
       else clone.scale.set(opts.scale[0], opts.scale[1], opts.scale[2]);
     }
+    if (opts.noMerge) {
+      clone.userData.noMerge = true;
+    }
 
     const matMap = {
       mat_sand: this.mats.sand,
@@ -257,6 +287,20 @@ class MapBuilderCtx {
       mat_crate: this.mats.crate,
       mat_steel: this.mats.steel,
       mat_fabric: this.mats.fabric,
+      mat_concrete: this.mats.concrete,
+      mat_rust: this.mats.rustMetal,
+      mat_white: this.mats.whiteWall,
+      mat_roof: this.mats.roofDark,
+      mat_bus: this.mats.busYellow,
+      mat_cont_blue: this.mats.contBlue,
+      mat_cont_red: this.mats.contRed,
+      mat_yellow: this.mats.contYellow,
+      mat_dark: this.mats.darkMetal,
+      mat_foliage: this.mats.foliage,
+      mat_glass: this.mats.glass,
+      mat_emissive_warm: this.mats.emissiveWarm,
+      mat_emissive_cyan: this.mats.emissiveCyan,
+      mat_hazard: this.mats.hazard,
     };
 
     clone.traverse((o) => {
@@ -266,6 +310,7 @@ class MapBuilderCtx {
       o.castShadow = opts.castShadow !== undefined ? Boolean(opts.castShadow && this.castShadows) : Boolean(this.castShadows && !opts.isDetail);
       o.receiveShadow = this.castShadows;
       if (opts.isDetail) o.userData.isDetailProp = true;
+      if (opts.noMerge) o.userData.noMerge = true;
     });
 
     this.group.add(clone);
@@ -298,7 +343,7 @@ class MapBuilderCtx {
   }
 
   addCrate(x, y, z, s = 2.0) {
-    if (this.mapDef.id === 'dust_arena' && assetManager.has('prop_dust_crate')) {
+    if (assetManager.has('prop_dust_crate')) {
       this.colliders.push({
         minX: x - s / 2,
         maxX: x + s / 2,
@@ -372,6 +417,15 @@ class MapBuilderCtx {
         this.addBox(x, y, z - D / 2 + t / 2, W, h, t, mat);
         this.addBox(x, y, z + D / 2 - t / 2, W, h, t, mat);
       }
+    }
+    if ((this.mapDef.id === 'shipment_yard' || this.mapDef.id === 'blackout_island') && assetManager.has('prop_ship_container_trim')) {
+      this.addModularProp('prop_ship_container_trim', x, y, z, {
+        rotY: rotY ? Math.PI / 2 : 0,
+        scale: [len, h, w],
+        minDensity: 'low',
+        castShadow: false,
+        isDetail: true,
+      });
     }
   }
 
@@ -512,12 +566,12 @@ function buildDustArena(ctx) {
   ctx.addModularProp('prop_dust_arch', 28, 0, 3, { rotY: Math.PI / 2, minDensity: 'low', castShadow: true });
   ctx.addModularProp('prop_dust_arch', -28, 0, 4, { rotY: Math.PI / 2, minDensity: 'low', castShadow: true });
 
-  // Overhead sun-tarp canopies casting desert shade
-  ctx.addModularProp('prop_dust_canopy', 0, 6.25, -4.2, { minDensity: 'low', castShadow: true });
-  ctx.addModularProp('prop_dust_canopy', 34, 6.0, -30, { minDensity: 'low', castShadow: true });
-  ctx.addModularProp('prop_dust_canopy', -34, 5.8, -30, { minDensity: 'low', castShadow: true });
-  ctx.addModularProp('prop_dust_canopy', 16, 5.6, 36, { rotY: 0.12, minDensity: 'medium', castShadow: false });
-  ctx.addModularProp('prop_dust_canopy', -16, 5.6, -36, { rotY: -0.1, minDensity: 'medium', castShadow: false });
+  // Overhead sun-tarp canopies grounded flush with anchored timber posts & stone footings (zero floating, zero new colliders)
+  ctx.addModularProp('prop_dust_canopy', 0, 0, -4.2, { scale: [1, 6.25 / 5.4, 1], minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_dust_canopy', 34, 2.2, -30, { scale: [1, 3.8 / 5.4, 1], minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_dust_canopy', -34, 1.8, -30, { scale: [1, 4.0 / 5.4, 1], minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_dust_canopy', 16, 0, 36, { rotY: 0.12, scale: [1, 5.2 / 5.4, 1], minDensity: 'medium', castShadow: false });
+  ctx.addModularProp('prop_dust_canopy', -16, 0, -36, { rotY: -0.1, scale: [1, 5.2 / 5.4, 1], minDensity: 'medium', castShadow: false });
 
   // Recessed wooden doorframes on side corridors
   ctx.addModularProp('prop_dust_doorframe', 26.65, 0, -14, { rotY: Math.PI / 2, minDensity: 'medium', isDetail: true });
@@ -626,6 +680,27 @@ function buildNuketown2099(ctx) {
     ctx.addBox(9, 4.2, hz, 1.2, 3.4, 11, wallMat);
     // Doorway lintel trim (purely visual)
     ctx.addDetailTrim(0, 3.45, hz - zSign * 5.2, 5.2, 0.35, 1.42, ctx.mats.whiteWall, 'high');
+    // Stage 2 Nuketown modular facade details (doorframes, windows, balcony railings, backyard fence)
+    ctx.addModularProp('prop_nuke_doorframe', 0, 0, hz - zSign * 5.82, {
+      rotY: zSign > 0 ? Math.PI : 0, minDensity: 'low', isDetail: true,
+    });
+    for (const wx of [-5.8, 5.8]) {
+      ctx.addModularProp('prop_nuke_window', wx, 1.4, hz - zSign * 5.82, {
+        rotY: zSign > 0 ? Math.PI : 0, minDensity: 'low', isDetail: true,
+      });
+      ctx.addModularProp('prop_nuke_window', wx, 1.4, hz + zSign * 5.82, {
+        rotY: zSign > 0 ? 0 : Math.PI, minDensity: 'medium', isDetail: true,
+      });
+    }
+    for (const rx of [-5.5, 5.5]) {
+      ctx.addModularProp('prop_dust_railing', rx, 5.4, hz - zSign * 5.2, {
+        scale: [1.45, 0.85, 1], minDensity: 'low', isDetail: true,
+      });
+    }
+    ctx.addModularProp('prop_nuke_window', -9.64, 5.1, hz, { rotY: -Math.PI / 2, minDensity: 'medium', isDetail: true });
+    ctx.addModularProp('prop_nuke_window', 9.64, 5.1, hz, { rotY: Math.PI / 2, minDensity: 'medium', isDetail: true });
+    ctx.addModularProp('prop_nuke_fence', -14.5, 0, hz + zSign * 5.4, { minDensity: 'medium', isDetail: true });
+    ctx.addModularProp('prop_nuke_fence', 18.5, 0, hz + zSign * 5.4, { minDensity: 'medium', isDetail: true });
     // Ramp up from backyard
     ctx.addRamp(11.6, 0, hz + zSign * 0.5, 4.2, 11, zSign > 0 ? 0 : 4.2, zSign > 0 ? 4.2 : 0, 'z', ctx.mats.steel);
     // Garage side cover
@@ -635,14 +710,39 @@ function buildNuketown2099(ctx) {
   buildHouse(1, ctx.mats.houseA);
   buildHouse(-1, ctx.mats.houseB);
 
-  // Center yellow school bus & blue moving truck
+  // Center yellow school bus & blue moving truck (+ modular wheels/glass/bumpers/headlights)
   ctx.addBox(-4.2, 0, -1.5, 3.2, 2.8, 12.0, ctx.mats.busYellow, { tag: 'bus' });
+  ctx.addModularProp('prop_nuke_bus_details', -4.2, 0, -1.5, { minDensity: 'low', castShadow: false });
   ctx.addBox(5.0, 0, 2.0, 3.6, 3.1, 10.2, ctx.mats.contBlue, { tag: 'truck' });
+  ctx.addModularProp('prop_nuke_truck_details', 5.0, 0, 2.0, { minDensity: 'low', castShadow: false });
+
+  // Suburban streetlamps & shade trees tucked safely near perimeter
+  [
+    [-12.6, 0, -11.5, Math.PI / 2], [12.6, 0, 11.5, -Math.PI / 2],
+    [-12.6, 0, 11.5, Math.PI / 2], [12.6, 0, -11.5, -Math.PI / 2],
+  ].forEach(([lx, ly, lz, ry]) => {
+    ctx.addModularProp('prop_nuke_lamp', lx, ly, lz, { rotY: ry, minDensity: 'medium', isDetail: true });
+  });
+  [
+    [-29.0, 0, -24.0, 0.3], [29.0, 0, -24.0, 1.8],
+    [-29.0, 0, 24.0, 2.6], [29.0, 0, 24.0, 0.9],
+    [-30.0, 0, -3.0, 1.1], [30.0, 0, 3.0, 2.2],
+  ].forEach(([tx, ty, tz, ry]) => {
+    ctx.addModularProp('prop_nuke_tree', tx, ty, tz, { rotY: ry, minDensity: 'medium', castShadow: true });
+  });
+  // Perimeter privacy fencing
+  for (const fx of [-22, -18, 18, 22]) {
+    ctx.addModularProp('prop_nuke_fence', fx, 0, -33.2, { minDensity: 'high', isDetail: true });
+    ctx.addModularProp('prop_nuke_fence', fx, 0, 33.2, { minDensity: 'high', isDetail: true });
+  }
+
   // Center Jeep / crates
   ctx.addCrate(0, 0, -7, 1.8);
   ctx.addCrate(0, 0, 7, 1.8);
   ctx.addBox(-19, 0, 0, 3.5, 2.1, 6.5, ctx.mats.contRed);
   ctx.addBox(19, 0, 0, 3.5, 2.1, 6.5, ctx.mats.contGreen);
+
+  mergeStaticMapMeshes(ctx);
 
   ctx.teamSpawns = {
     blue: [[0, 0, 29], [-10, 0, 29], [10, 0, 29], [-20, 0, 28], [20, 0, 28], [0, 0, 22]],
@@ -679,7 +779,7 @@ function buildShipmentYard(ctx) {
   ctx.addWallsBorder(S, 5.5, ctx.mats.steel);
 
   const mats = [ctx.mats.contBlue, ctx.mats.contRed, ctx.mats.contGreen, ctx.mats.contYellow];
-  // Outer ring containers
+  // Outer ring containers (automatically receive prop_ship_container_trim overlay!)
   ctx.addContainer(-14, 0, -15, 9, 3.2, 3.2, mats[0], false, false);
   ctx.addContainer(14, 0, -15, 9, 3.2, 3.2, mats[1], false, false);
   ctx.addContainer(-14, 0, 15, 9, 3.2, 3.2, mats[2], false, false);
@@ -697,6 +797,39 @@ function buildShipmentYard(ctx) {
   // Second tier decorative stacked containers
   ctx.addContainer(-14, 3.2, -15, 8.5, 3.0, 3.0, mats[3], false, false);
   ctx.addContainer(14, 3.2, 15, 8.5, 3.0, 3.0, mats[0], false, false);
+
+  // Stage 2 Shipment industrial floodlights, floor lane markings, pallets, barrels & hazard signs
+  [
+    [-22.2, 0, -22.2, Math.PI / 4], [22.2, 0, -22.2, -Math.PI / 4],
+    [-22.2, 0, 22.2, 3 * Math.PI / 4], [22.2, 0, 22.2, -3 * Math.PI / 4],
+  ].forEach(([fx, fy, fz, ry]) => {
+    ctx.addModularProp('prop_ship_floodlight', fx, fy, fz, { rotY: ry, minDensity: 'low', castShadow: false });
+  });
+  [
+    [-10.5, 0, -18.8, 0.2], [10.5, 0, 18.8, -0.3],
+    [-21.2, 0, 8.0, 0.5], [21.2, 0, -8.0, 1.1],
+  ].forEach(([px, py, pz, ry]) => {
+    ctx.addModularProp('prop_ship_pallet', px, py, pz, { rotY: ry, minDensity: 'medium', isDetail: true });
+  });
+  [
+    [-1.8, 0, 1.8], [1.8, 0, -1.8], [-21.5, 0, -11.5], [21.5, 0, 11.5],
+    [-9.4, 0, -13.2], [9.4, 0, 13.2],
+  ].forEach(([bx, by, bz]) => {
+    ctx.addModularProp('prop_dust_barrel', bx, by, bz, { minDensity: 'low', castShadow: true });
+  });
+  [
+    [-22.0, 0, -15.0, Math.PI / 2], [22.0, 0, 15.0, -Math.PI / 2],
+    [0, 0, -22.6, 0], [0, 0, 22.6, Math.PI],
+  ].forEach(([sx, sy, sz, ry]) => {
+    ctx.addModularProp('prop_ship_sign', sx, sy, sz, { rotY: ry, minDensity: 'medium', isDetail: true });
+  });
+  // Painted industrial lane safety markings flush on concrete floor
+  ctx.addDetailTrim(0, 0.015, 0, 44, 0.02, 0.35, ctx.mats.hazard, 'low');
+  ctx.addDetailTrim(0, 0.015, 0, 0.35, 0.02, 44, ctx.mats.hazard, 'low');
+  ctx.addDetailTrim(-16, 0.015, 0, 4.4, 0.02, 0.28, ctx.mats.contYellow, 'medium');
+  ctx.addDetailTrim(16, 0.015, 0, 4.4, 0.02, 0.28, ctx.mats.contYellow, 'medium');
+
+  mergeStaticMapMeshes(ctx);
 
   ctx.teamSpawns = {
     blue: [[-19, 0, 19], [-6, 0, 19], [6, 0, 19], [19, 0, 19], [0, 0, 14]],
@@ -749,6 +882,22 @@ function buildRustFoundry(ctx) {
   ctx.addRamp(0, 0, 11.5, 4.2, 12, 4.4, 0, 'z', ctx.mats.steel);
   ctx.addRamp(-10.5, 0, 0, 10, 4.0, 4.4, 8.6, 'x', ctx.mats.steel);
 
+  // Stage 2 Rust Foundry central tower trusses, guardrails, pipes, tank domes & smokestacks
+  for (const ty of [0.5, 4.4, 8.6]) {
+    const half = ty > 8 ? 4.7 : 5.2;
+    const scX = ty > 8 ? 1.18 : 2.55;
+    if (ty < 8) {
+      ctx.addModularProp('prop_rust_truss', 0, ty, -half, { scale: [scX, 0.92, 1], minDensity: 'low', castShadow: false });
+      ctx.addModularProp('prop_rust_truss', half, ty, 0, { rotY: Math.PI / 2, scale: [scX, 0.92, 1], minDensity: 'low', castShadow: false });
+    }
+  }
+  ctx.addModularProp('prop_dust_railing', 0, 4.4, -5.85, { scale: [2.8, 1, 1], minDensity: 'low', isDetail: true });
+  ctx.addModularProp('prop_dust_railing', 5.85, 4.4, 0, { rotY: Math.PI / 2, scale: [2.8, 1, 1], minDensity: 'low', isDetail: true });
+  ctx.addModularProp('prop_dust_railing', 4.6, 8.6, 0, { rotY: Math.PI / 2, scale: [2.1, 1, 1], minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_rust_truss', 0, 9.7, -4.4, { scale: [2.1, 0.65, 1], minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_rust_truss', 0, 9.7, 4.4, { scale: [2.1, 0.65, 1], minDensity: 'medium', isDetail: true });
+  ctx.addDetailTrim(0, 12.0, 0, 11.4, 0.35, 11.4, ctx.mats.steel, 'medium');
+
   // Oil tanks & pipelines around perimeter
   ctx.addBox(-22, 0, -18, 9, 4.5, 6, ctx.mats.rustMetal);
   ctx.addBox(22, 0, 18, 9, 4.5, 6, ctx.mats.rustMetal);
@@ -760,6 +909,33 @@ function buildRustFoundry(ctx) {
   ctx.addCrate(14, 0, 0, 2.4);
   ctx.addCrate(0, 0, -14, 2.2);
   ctx.addCrate(0, 0, 14, 2.2);
+
+  // Tank domes, overhead/perimeter flanged pipes with valves & outer smokestacks
+  ctx.addModularProp('prop_rust_tank_cap', -22, 4.5, -18, { minDensity: 'low', castShadow: false });
+  ctx.addModularProp('prop_rust_tank_cap', 22, 4.5, 18, { rotY: Math.PI, minDensity: 'low', castShadow: false });
+  ctx.addModularProp('prop_rust_tank_cap', -22, 3.8, 18, { scale: 0.9, minDensity: 'medium', castShadow: false });
+  ctx.addModularProp('prop_rust_tank_cap', 22, 3.8, -18, { scale: 0.9, minDensity: 'medium', castShadow: false });
+  for (const pz of [-24, 24]) {
+    for (const px of [-4.5, 0, 4.5]) {
+      ctx.addModularProp('prop_rust_pipe', px, 1.8, pz, { minDensity: 'low', isDetail: true });
+    }
+  }
+  [
+    [-33.5, 0, -32.0, 1.0], [33.5, 0, -32.0, 1.15],
+    [-33.5, 0, 32.0, 0.95], [33.5, 0, 32.0, 1.08],
+  ].forEach(([sx, sy, sz, sc]) => {
+    ctx.addModularProp('prop_rust_smokestack', sx, sy, sz, { scale: [1, sc, 1], minDensity: 'low', castShadow: true });
+  });
+  [
+    [-16.2, 0, -2.0], [16.2, 0, 2.0], [-25.5, 0, 14.0], [25.5, 0, -14.0],
+    [-29.5, 0, -16.5], [29.5, 0, 16.5],
+  ].forEach(([bx, by, bz]) => {
+    ctx.addModularProp('prop_dust_barrel', bx, by, bz, { minDensity: 'medium', castShadow: true });
+  });
+  ctx.addDetailTrim(0, 0.02, 0, 26, 0.02, 26, ctx.mats.hazard, 'high');
+
+  mergeStaticMapMeshes(ctx);
+  buildDustAmbientParticles(ctx, '#e2a773');
 
   ctx.teamSpawns = {
     blue: [[0, 0, 30], [-14, 0, 30], [14, 0, 30], [-28, 0, 26], [28, 0, 26]],
@@ -825,6 +1001,40 @@ function buildMirageKasbah(ctx) {
   ctx.addCrate(34, 0, 10, 2.4);
   ctx.addCrate(-34, 0, 10, 2.4);
 
+  // Stage 2 Mirage Kasbah Mediterranean arches, balconies, grounded canopies, market stalls & lanterns
+  ctx.addModularProp('prop_mirage_arch', 0, 0, -10.5, { minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_mirage_arch', 0, 0, 10.5, { minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_mirage_arch', -16, 0, 28, { rotY: Math.PI / 2, minDensity: 'medium', castShadow: true });
+  ctx.addModularProp('prop_mirage_arch', 16, 0, 28, { rotY: Math.PI / 2, minDensity: 'medium', castShadow: true });
+  ctx.addModularProp('prop_mirage_balcony', 26, 2.4, -12.6, { minDensity: 'low', isDetail: true });
+  ctx.addModularProp('prop_mirage_balcony', -28, 3.8, -24.0, { rotY: 0, minDensity: 'low', isDetail: true });
+  ctx.addModularProp('prop_mirage_balcony', 0, 3.2, 3.05, { minDensity: 'medium', isDetail: true });
+  // Grounded market canopies (posts anchored flush on y=0 / platform y=2.4)
+  ctx.addModularProp('prop_mirage_canopy', -16, 0, 21.2, { minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_mirage_canopy', 16, 0, 21.2, { minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_mirage_canopy', 26, 2.4, -20.0, { scale: [1, 0.85, 1], minDensity: 'medium', castShadow: false });
+  ctx.addModularProp('prop_mirage_canopy', -28, 0, 22.0, { rotY: Math.PI / 2, minDensity: 'medium', castShadow: false });
+  // Market stalls & wrought-iron lanterns
+  [
+    [-16, 0, 20.6, 0], [16, 0, 20.6, 0], [-22, 0, 18, Math.PI / 2], [22, 0, 18, -Math.PI / 2],
+  ].forEach(([sx, sy, sz, ry]) => {
+    ctx.addModularProp('prop_mirage_stall', sx, sy, sz, { rotY: ry, minDensity: 'medium', isDetail: true });
+  });
+  [
+    [-9, 0, 14], [9, 0, 14], [-9, 0, -14], [9, 0, -14],
+    [-38, 0, 24], [38, 0, 24], [-38, 0, -24], [38, 0, -24],
+  ].forEach(([lx, ly, lz]) => {
+    ctx.addModularProp('prop_mirage_lantern', lx, ly, lz, { minDensity: 'low', isDetail: true });
+  });
+  ctx.addModularProp('prop_dust_window', -4.5, 4.0, 3.05, { minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_dust_window', 4.5, 4.0, 3.05, { minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_dust_railing', 26, 2.4, -26.8, { scale: [4.2, 1, 1], minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_dust_rubble', -40, 0, 6, { rotY: 0.7, minDensity: 'high', isDetail: true });
+  ctx.addModularProp('prop_dust_rubble', 40, 0, -8, { rotY: 1.9, minDensity: 'high', isDetail: true });
+
+  mergeStaticMapMeshes(ctx);
+  buildDustAmbientParticles(ctx, '#efe0c4');
+
   ctx.teamSpawns = {
     blue: [[0, 0, 36], [-14, 0, 36], [14, 0, 36], [-28, 0, 34], [28, 0, 34]],
     red: [[0, 0, -36], [-14, 0, -36], [14, 0, -36], [-28, 0, -34], [28, 0, -34]],
@@ -868,28 +1078,67 @@ function buildBlackoutIsland(ctx) {
   ctx.addBox(0, 0, 0, 10, 4.2, 10, ctx.mats.steel);
   ctx.addRamp(-11, 0, 0, 12, 4.5, 0, 4.2, 'x', ctx.mats.concrete);
   ctx.addCrate(3.2, 4.2, -3.2, 2.0);
+  // Central compound architectural trim & perimeter safety railings
+  ctx.addModularProp('prop_dust_railing', 0, 4.2, -4.85, { scale: [2.4, 1, 1], minDensity: 'low', isDetail: true });
+  ctx.addModularProp('prop_dust_railing', 0, 4.2, 4.85, { scale: [2.4, 1, 1], minDensity: 'low', isDetail: true });
+  ctx.addModularProp('prop_dust_railing', 4.85, 4.2, 0, { rotY: Math.PI / 2, scale: [2.4, 1, 1], minDensity: 'low', isDetail: true });
+  ctx.addDetailTrim(-14, 4.5, -14, 22.4, 0.25, 2.4, ctx.mats.hazard, 'medium');
+  ctx.addDetailTrim(14, 4.5, 14, 22.4, 0.25, 2.4, ctx.mats.hazard, 'medium');
+  ctx.addModularProp('prop_ship_floodlight', -12, 0, 12, { rotY: Math.PI / 4, minDensity: 'low', castShadow: false });
+  ctx.addModularProp('prop_ship_floodlight', 12, 0, -12, { rotY: -3 * Math.PI / 4, minDensity: 'low', castShadow: false });
 
   // 4 Quadrant POIs (Hangars, Radar Hill, Village, Bunker)
-  // NW Hangar
+  // NW Hangar (+ steel arch trusses & lights)
   ctx.addContainer(-46, 0, -46, 24, 6.0, 14, ctx.mats.contBlue, false, true);
   ctx.addCrate(-46, 0, -32, 2.4);
-  // NE Radar Hill
+  for (const hx of [-54, -46, -38]) {
+    ctx.addModularProp('prop_bo_hangar_truss', hx, 0, -46, { rotY: Math.PI / 2, minDensity: 'low', castShadow: false });
+  }
+  ctx.addModularProp('prop_ship_sign', -34.5, 0, -39, { rotY: Math.PI / 2, minDensity: 'medium', isDetail: true });
+  // NE Radar Hill (+ pedestal & rotating radar dish!)
   ctx.addBox(46, 0, -46, 24, 3.2, 24, ctx.mats.sandDark);
   ctx.addRamp(30, 0, -46, 10, 6, 0, 3.2, 'x', ctx.mats.sand);
   ctx.addBox(46, 3.2, -46, 4, 9, 4, ctx.mats.steel);
-  // SW Fuel Depot
+  ctx.addModularProp('prop_bo_radar_base', 46, 12.2, -46, { minDensity: 'low', castShadow: false });
+  const radarDish = ctx.addModularProp('prop_bo_radar_dish', 46, 14.95, -46, {
+    minDensity: 'low', castShadow: false, noMerge: true,
+  });
+  if (radarDish) {
+    ctx.animatedObjects.push({ obj: radarDish, spinY: 0.65, id: 'radar_dish' });
+  } else {
+    const fb = new THREE.Group();
+    fb.position.set(46, 14.95, -46);
+    fb.userData.noMerge = true;
+    const dishMesh = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.5, 0.45), ctx.mats.steel);
+    dishMesh.position.y = 2.4;
+    fb.add(dishMesh);
+    ctx.group.add(fb);
+    ctx.animatedObjects.push({ obj: fb, spinY: 0.65, id: 'radar_dish' });
+  }
+  // SW Fuel Depot (+ cylindrical fuel tanks & drums)
   ctx.addContainer(-48, 0, 46, 16, 4.0, 5.0, ctx.mats.contRed, false, false);
   ctx.addContainer(-48, 0, 34, 16, 4.0, 5.0, ctx.mats.contYellow, false, false);
   ctx.addContainer(-34, 0, 42, 14, 4.0, 5.0, ctx.mats.contGreen, true, true);
-  // SE Bunker / Houses
+  ctx.addModularProp('prop_bo_fuel_tank', -48, 4.0, 46, { scale: [1.5, 0.85, 0.95], minDensity: 'low', castShadow: false });
+  ctx.addModularProp('prop_bo_fuel_tank', -48, 4.0, 34, { scale: [1.5, 0.85, 0.95], minDensity: 'medium', castShadow: false });
+  ctx.addModularProp('prop_dust_barrel', -39, 0, 40, { minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_dust_barrel', -39, 0, 42, { minDensity: 'low', castShadow: true });
+  // SE Bunker / Houses (+ windows, doors & pitched trim)
   ctx.addBox(46, 0, 44, 18, 4.5, 14, ctx.mats.houseB);
   ctx.addBox(28, 0, 48, 10, 3.4, 8, ctx.mats.houseA);
+  ctx.addDetailTrim(46, 4.5, 44, 18.8, 0.45, 14.8, ctx.mats.roofDark, 'low');
+  ctx.addDetailTrim(28, 3.4, 48, 10.6, 0.4, 8.6, ctx.mats.roofDark, 'low');
+  ctx.addModularProp('prop_nuke_window', 42, 1.8, 36.92, { rotY: Math.PI, minDensity: 'low', isDetail: true });
+  ctx.addModularProp('prop_nuke_window', 50, 1.8, 36.92, { rotY: Math.PI, minDensity: 'low', isDetail: true });
+  ctx.addModularProp('prop_nuke_doorframe', 46, 0, 51.08, { minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_nuke_window', 28, 1.4, 43.92, { rotY: Math.PI, minDensity: 'medium', isDetail: true });
 
-  // 4 Watchtowers around mid perimeter
+  // 4 Watchtowers around mid perimeter (+ detailed roof canopies & 3-sided safety rails open on +X ramp side)
   const towers = [[-32, -16], [32, -16], [-32, 16], [32, 16]];
   for (const [tx, tz] of towers) {
     ctx.addBox(tx, 0, tz, 5, 5.0, 5, ctx.mats.steel);
     ctx.addRamp(tx + 5.5, 0, tz, 6.5, 3.0, 5.0, 0, 'x', ctx.mats.steel);
+    ctx.addModularProp('prop_bo_watchtower_top', tx, 5.0, tz, { minDensity: 'low', castShadow: false });
   }
 
   // Natural cover crates / boulders across field
@@ -935,6 +1184,117 @@ function buildBlackoutIsland(ctx) {
     [-46, 0, -26], [0, 0, -28], [46, 0, -26], [-28, 0, -56], [0, 0, -62], [28, 0, -56],
     [-46, 0, -46], [40, 3.2, -46], [-48, 0, 42], [46, 0, 56],
   ]);
+
+  mergeStaticMapMeshes(ctx);
+  addBlackoutNatureInstances(ctx);
+}
+
+function addBlackoutNatureInstances(ctx) {
+  if (typeof document === 'undefined') return;
+  const rank = { low: 0, medium: 1, high: 2 };
+  const dRank = rank[ctx.propDensity] ?? 1;
+  const maxTrees = dRank === 0 ? 18 : dRank === 1 ? 36 : 58;
+  const maxRocks = dRank === 0 ? 12 : dRank === 1 ? 24 : 38;
+
+  const isClearSpot = (x, z, pad = 4.2) => {
+    if (Math.abs(x) < 11.5 || Math.abs(z) < 11.5) return false; // Cross asphalt roads
+    if (Math.abs(x) > 81 || Math.abs(z) > 81) return false;
+    for (const c of ctx.colliders) {
+      if (x >= c.minX - pad && x <= c.maxX + pad && z >= c.minZ - pad && z <= c.maxZ + pad) return false;
+    }
+    for (const r of ctx.ramps) {
+      if (x >= r.minX - pad && x <= r.maxX + pad && z >= r.minZ - pad && z <= r.maxZ + pad) return false;
+    }
+    for (const sp of ctx.ffaSpawns) {
+      if (Math.hypot(x - sp[0], z - sp[2]) < 5.5) return false;
+    }
+    for (const wp of ctx.waypoints) {
+      if (Math.hypot(x - wp.x, z - wp.z) < 5.0) return false;
+    }
+    for (const ls of ctx.lootSpots) {
+      if (Math.hypot(x - ls[0], z - ls[2]) < 4.5) return false;
+    }
+    for (const dz of ctx.dominationZones) {
+      if (Math.hypot(x - dz.x, z - dz.z) < dz.radius + 3.0) return false;
+    }
+    return true;
+  };
+
+  const rand = (n) => {
+    const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  const dummy = new THREE.Object3D();
+
+  // Instanced pine trees (2 draw calls total for entire island forest!)
+  if (assetManager.has('prop_bo_pine_tree')) {
+    const proto = assetManager.cloneModel('prop_bo_pine_tree');
+    let trunkGeo = null, folGeo = null;
+    proto.traverse((o) => {
+      if (!o.isMesh) return;
+      if (o.name.includes('trunk')) trunkGeo = o.geometry;
+      if (o.name.includes('foliage')) folGeo = o.geometry;
+    });
+    const pts = [];
+    for (let i = 0; i < 420 && pts.length < maxTrees; i++) {
+      const tx = (rand(i * 3.1 + 1) * 2 - 1) * 79;
+      const tz = (rand(i * 5.7 + 2) * 2 - 1) * 79;
+      if (isClearSpot(tx, tz, 4.4)) {
+        const s = 0.85 + rand(i * 9.3 + 4) * 0.55;
+        pts.push([tx, tz, s, rand(i * 7.1 + 3) * Math.PI * 2]);
+      }
+    }
+    if (trunkGeo && folGeo && pts.length > 0) {
+      const trunkInst = new THREE.InstancedMesh(trunkGeo, ctx.mats.woodDoor, pts.length);
+      const folInst = new THREE.InstancedMesh(folGeo, ctx.mats.foliage, pts.length);
+      trunkInst.castShadow = false;
+      trunkInst.receiveShadow = ctx.castShadows;
+      folInst.castShadow = ctx.castShadows;
+      folInst.receiveShadow = ctx.castShadows;
+      for (let i = 0; i < pts.length; i++) {
+        dummy.position.set(pts[i][0], 0, pts[i][1]);
+        dummy.rotation.set(0, pts[i][3], 0);
+        dummy.scale.setScalar(pts[i][2]);
+        dummy.updateMatrix();
+        trunkInst.setMatrixAt(i, dummy.matrix);
+        folInst.setMatrixAt(i, dummy.matrix);
+      }
+      trunkInst.instanceMatrix.needsUpdate = true;
+      folInst.instanceMatrix.needsUpdate = true;
+      ctx.group.add(trunkInst, folInst);
+    }
+  }
+
+  // Instanced boulder clusters (1 draw call total!)
+  if (assetManager.has('prop_bo_rock')) {
+    const proto = assetManager.cloneModel('prop_bo_rock');
+    let rockGeo = null;
+    proto.traverse((o) => {
+      if (o.isMesh && !rockGeo) rockGeo = o.geometry;
+    });
+    const pts = [];
+    for (let i = 0; i < 360 && pts.length < maxRocks; i++) {
+      const rx = (rand(i * 4.3 + 501) * 2 - 1) * 78;
+      const rz = (rand(i * 6.9 + 502) * 2 - 1) * 78;
+      if (isClearSpot(rx, rz, 3.6)) {
+        pts.push([rx, rz, 0.72 + rand(i * 8.1 + 503) * 0.65, rand(i * 2.7 + 504) * Math.PI * 2]);
+      }
+    }
+    if (rockGeo && pts.length > 0) {
+      const rockInst = new THREE.InstancedMesh(rockGeo, ctx.mats.concrete, pts.length);
+      rockInst.castShadow = false;
+      rockInst.receiveShadow = ctx.castShadows;
+      for (let i = 0; i < pts.length; i++) {
+        dummy.position.set(pts[i][0], 0, pts[i][1]);
+        dummy.rotation.set(0, pts[i][3], 0);
+        dummy.scale.setScalar(pts[i][2]);
+        dummy.updateMatrix();
+        rockInst.setMatrixAt(i, dummy.matrix);
+      }
+      rockInst.instanceMatrix.needsUpdate = true;
+      ctx.group.add(rockInst);
+    }
+  }
 }
 
 function mergeStaticMapMeshes(ctx) {
@@ -946,17 +1306,30 @@ function mergeStaticMapMeshes(ctx) {
     return matIds.get(mat);
   };
 
+  const hasNoMergeAncestor = (obj) => {
+    let cur = obj;
+    while (cur) {
+      if (cur.userData?.noMerge) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  const compactMap = (ctx.mapDef.size || 96) <= 72;
   const buckets = new Map();
   const toRemove = [];
   ctx.group.traverse((o) => {
     if (!o.isMesh || !o.geometry || o.isPoints || o.isInstancedMesh) return;
+    if (hasNoMergeAncestor(o)) return;
     if (o.material?.transparent && (o.material.opacity ?? 1) < 0.99) return;
     const mat = o.material;
     const isDetail = Boolean(o.userData?.isDetailProp);
     const wp = new THREE.Vector3();
     wp.setFromMatrixPosition(o.matrixWorld);
     const key = isDetail
-      ? `D|${getMatId(mat)}|${wp.x >= 0 ? 1 : 0}_${wp.z >= 0 ? 1 : 0}`
+      ? compactMap
+        ? `D|${getMatId(mat)}|${wp.z >= 0 ? 1 : 0}`
+        : `D|${getMatId(mat)}|${wp.x >= 0 ? 1 : 0}_${wp.z >= 0 ? 1 : 0}`
       : `S|${getMatId(mat)}|${o.castShadow ? 1 : 0}`;
 
     let bucket = buckets.get(key);
@@ -981,15 +1354,20 @@ function mergeStaticMapMeshes(ctx) {
     toRemove.push(o);
   });
 
-  // Remove unmerged meshes & prop wrapper groups safely
+  // Remove unmerged meshes & empty prop wrapper groups safely (preserve noMerge animated props!)
   for (const m of toRemove) {
     if (m.parent) m.parent.remove(m);
     if (!m.geometry?.userData?.sharedAsset) m.geometry.dispose();
   }
+  const keptProps = [];
   for (const prop of ctx.props) {
-    if (prop.parent) prop.parent.remove(prop);
+    if (prop.userData?.noMerge || prop.children.length > 0) {
+      keptProps.push(prop);
+    } else if (prop.parent) {
+      prop.parent.remove(prop);
+    }
   }
-  ctx.props.length = 0;
+  ctx.props = keptProps;
 
   const newDetailProps = [];
   for (const bucket of buckets.values()) {
@@ -1014,7 +1392,7 @@ function mergeStaticMapMeshes(ctx) {
   ctx.detailProps = newDetailProps;
 }
 
-function buildDustAmbientParticles(ctx) {
+function buildDustAmbientParticles(ctx, colorHex = '#f4e2bc') {
   if (!ctx.particlesEnabled || typeof document === 'undefined') return;
   const count = ctx.propDensity === 'low' ? 70 : ctx.propDensity === 'high' ? 160 : 110;
   const positions = new Float32Array(count * 3);
@@ -1040,7 +1418,7 @@ function buildDustAmbientParticles(ctx) {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uColor: { value: new THREE.Color('#f4e2bc') },
+      uColor: { value: new THREE.Color(colorHex) },
       uSpan: { value: half * 2 },
     },
     vertexShader: `
@@ -1100,6 +1478,7 @@ export function buildMap(mapId, options = {}) {
     def: mapDef,
     group: ctx.group,
     detailProps: ctx.detailProps,
+    animatedObjects: ctx.animatedObjects,
     dustParticles: ctx.dustParticles,
     colliders: ctx.colliders,
     ramps: ctx.ramps,

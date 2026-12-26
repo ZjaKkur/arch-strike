@@ -1,6 +1,6 @@
 # Third-Party Licenses & Asset Provenance
 
-Arch Strike 2.0 (Vertical Slice — `dev/2.0`) keeps all runtime code and 3D assets **100% offline** with zero external CDN dependencies.
+Arch Strike 2.0 (Etapa 2 — `dev/2.0`) keeps all runtime code and 3D assets **100% offline** with zero external CDN dependencies.
 
 ## Libraries & Build Tooling
 
@@ -11,7 +11,7 @@ Arch Strike 2.0 (Vertical Slice — `dev/2.0`) keeps all runtime code and 3D ass
 
 ## First-Party 3D Assets (`public/assets/models/**/*.glb`)
 
-All `.glb` models generated for the Vertical Slice are **first-party procedural assets authored by the Arch Strike project** via the reproducible generator [`scripts/build_vertical_slice_assets.mjs`](scripts/build_vertical_slice_assets.mjs) and distributed under the repository's **MIT License** (see [`LICENSE`](LICENSE)).
+All `.glb` models generated for the Vertical Slice and Stage 2 are **first-party procedural assets authored by the Arch Strike project** via the reproducible generator [`scripts/build_vertical_slice_assets.mjs`](scripts/build_vertical_slice_assets.mjs) and distributed under the repository's **MIT License** (see [`LICENSE`](LICENSE)).
 
 - Manifest with exact triangle counts, bone counts, animation clips, sockets, and file sizes: [`assets/ASSETS_MANIFEST.json`](assets/ASSETS_MANIFEST.json).
 - Re-generate all `.glb` files deterministically with:
@@ -36,4 +36,11 @@ Any `.glb` under `public/assets/models/` can be replaced directly with a hand-cr
    - Named sockets: `socket_optic`, `socket_muzzle`, `socket_underbarrel`, `socket_laser`, `socket_mag`, `socket_stock`, `socket_charm`, `grip_left`, `grip_right`, `eye_point`, `muzzle_point`, `eject_point`.
    - Animated child parts: `part_bolt` / `part_slide`, `part_barrel_assembly`, `part_iron_rear`, `part_iron_front`.
 4. **Attachments (`weapons/attachments/*.glb`):** each `≤ 600 tris`, `≤ 180 KB`, preserving `eye_point`/`reticle_mesh` (optics), `muzzle_point` (muzzles), `grip_left` (grips), `flashlight_point`, `laser_origin`.
-5. **Dust Arena Props (`props/dust_arena/*.glb`):** total `≤ 3.5 MB`, using trim material slots (`mat_sand`, `mat_sand_dark`, `mat_terracotta`, `mat_wood`, `mat_steel`, `mat_fabric`, `mat_crate`) so `mergeGeometries` keeps draw calls minimal.
+5. **Modular Map Props (Stage 1 + Stage 2, total `≤ 3.5 MB` combined):**
+   - `props/dust_arena/*.glb` (8 assets, grounded `prop_dust_canopy` with posts anchored at `y = 0`)
+   - `props/nuketown/*.glb` (7 assets: window, doorframe, bus/truck details, fence, lamp, tree)
+   - `props/shipment/*.glb` (4 assets: unit `1×1×1` container trim, floodlight tower, pallet, hazard sign)
+   - `props/rust/*.glb` (4 assets: steel X-truss, flanged valve pipe, tank cap, smokestack)
+   - `props/mirage/*.glb` (5 assets: arch, balcony, grounded canopy at `y = 0`, market stall, lantern)
+   - `props/blackout/*.glb` (7 assets: radar base, rotating `prop_bo_radar_dish`, hangar truss, fuel tank, watchtower canopy/rails, instanced `prop_bo_pine_tree`, instanced `prop_bo_rock`)
+   - Material slot contract (`mat_sand`, `mat_sand_dark`, `mat_terracotta`, `mat_wood`, `mat_crate`, `mat_steel`, `mat_fabric`, `mat_concrete`, `mat_rust`, `mat_white`, `mat_roof`, `mat_bus`, `mat_cont_blue`, `mat_cont_red`, `mat_yellow`, `mat_dark`, `mat_foliage`, `mat_glass`, `mat_emissive_warm`, `mat_emissive_cyan`, `mat_hazard`) enables static `mergeGeometries` batching per `(material, castShadow)`.

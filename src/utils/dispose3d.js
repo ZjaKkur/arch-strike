@@ -11,6 +11,9 @@ export function disposeObject3D(root) {
     if (obj.geometry && !isSharedResource(obj.geometry)) {
       obj.geometry.dispose();
     }
+    if (obj.isInstancedMesh && typeof obj.dispose === 'function') {
+      obj.dispose();
+    }
     if (obj.material) {
       if (Array.isArray(obj.material)) {
         for (const m of obj.material) {

@@ -8,6 +8,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildMap } from '../maps/mapBuilder.js';
 import { buildWeaponModel } from '../weapons/weaponBuilder.js';
 import { WEAPON_BY_ID, MELEE_BY_ID, EQUIPMENT_BY_ID, WEAPON_CATALOG } from '../weapons/weaponCatalog.js';
@@ -25,6 +26,26 @@ import { setupWorldLighting } from './lightingRig.js';
 import { FxPool } from './fxPool.js';
 import { assetManager } from '../assets/assetManager.js';
 import { Spring1D, Spring3D, Pendulum2D, solveTwoBoneIK } from '../utils/motion.js';
+
+function createMuzzleFlashGeometry() {
+  const parts = [];
+  const pushPlane = (w, h, d, rz = 0, zOff = 0) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    if (rz) g.rotateZ(rz);
+    if (zOff) g.translate(0, 0, zOff);
+    const nonIdx = g.index ? g.toNonIndexed() : g.clone();
+    g.dispose();
+    parts.push(nonIdx);
+  };
+  pushPlane(0.082, 0.016, 0.004, 0, -0.008);
+  pushPlane(0.016, 0.082, 0.004, 0, -0.008);
+  pushPlane(0.066, 0.014, 0.004, Math.PI / 4, -0.01);
+  pushPlane(0.066, 0.014, 0.004, -Math.PI / 4, -0.01);
+  pushPlane(0.014, 0.014, 0.052, 0, -0.026);
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  return merged || new THREE.OctahedronGeometry(0.036, 0);
+}
 
 class ViewmodelRenderPass extends Pass {
   constructor(scene, camera) {
@@ -129,6 +150,8 @@ export class FpsEngine {
     this.inspectDuration = 2.6;
     this.drawTimer = 0;
     this.drawDuration = 0.28;
+    this.sprintPoseBlend = 0;
+    this.sprintFireSuppressTimer = 0;
     this.isAds = false;
     this.adsBlend = 0;
     this.recoilPitch = 0;
@@ -261,6 +284,8 @@ export class FpsEngine {
     this.mode = new ModeManager(modeId, this.mapData, this.scene, {
       zombieBots,
       timeLimit: s.matchTimeLimit || 480,
+      performanceMode: s.performanceMode,
+      castShadows: this.lightingRig.useShadowMap,
     });
 
     // Load active loadout
@@ -282,6 +307,8 @@ export class FpsEngine {
     this.player.spawnAt(sp[0], sp[1] || 0, sp[2], 0, 0);
     this.prevYaw = this.player.yaw;
     this.prevPitch = this.player.pitch;
+    this.sprintPoseBlend = 0;
+    this.sprintFireSuppressTimer = 0;
     this.swayPos.reset();
     this.swayRot.reset();
     this.recoilSpring.reset();
@@ -505,6 +532,8 @@ export class FpsEngine {
     this.reloading = false;
     this.inspectTimer = 0;
     this.drawTimer = this.drawDuration;
+    this.sprintPoseBlend = 0;
+    this.sprintFireSuppressTimer = 0;
     this.isAds = false;
     this.adsBlend = 0;
     this.burstRemaining = 0;
@@ -532,8 +561,15 @@ export class FpsEngine {
 
     const mp = this.vmWeaponMesh.userData.muzzlePoint || new THREE.Vector3(0, 0, -0.5);
     this.muzzleFlashMesh = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.065, 0),
-      new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.92 })
+      createMuzzleFlashGeometry(),
+      new THREE.MeshBasicMaterial({
+        color: '#fde68a',
+        transparent: true,
+        opacity: 0.56,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
     );
     this.muzzleFlashMesh.position.copy(mp);
     this.muzzleFlashMesh.visible = false;
@@ -839,6 +875,8 @@ export class FpsEngine {
 
     const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
     if (w.slot === 'melee') {
+      this.sprintFireSuppressTimer = 0.24;
+      this.sprintPoseBlend = Math.min(this.sprintPoseBlend, 0.08);
       this.fireCooldown = w.stats.swingRate || 0.4;
       this.meleeSwingTimer = 0.25;
       this.charmPendulum.impulse((Math.random() - 0.5) * 6.5, 4.0);
@@ -858,6 +896,8 @@ export class FpsEngine {
       return;
     }
 
+    this.sprintFireSuppressTimer = 0.24;
+    this.sprintPoseBlend = Math.min(this.sprintPoseBlend, 0.08);
     w.mag -= 1;
     this.fireCooldown = 60 / w.stats.fireRate;
     if (w.stats.burst && this.burstRemaining <= 0) {
@@ -899,7 +939,7 @@ export class FpsEngine {
           .addScaledVector(sc.wRight, sc.wPos.x)
           .addScaledVector(sc.wUp, sc.wPos.y)
           .addScaledVector(sc.wFwd, -sc.wPos.z);
-        this.fxPool.spawnShellCasing(sc.tmpV, sc.wRight, sc.wUp, sc.wFwd, isPistol);
+        this.fxPool.spawnShellCasing(sc.tmpV, sc.wRight, sc.wUp, sc.wFwd, isPistol, this.adsBlend);
       }
     }
 
@@ -1285,6 +1325,7 @@ export class FpsEngine {
     if (this.hitmarkerTimer <= 0) this.hitmarkerKill = false;
     this.bannerTimer = Math.max(0, this.bannerTimer - dt);
     this.drawTimer = Math.max(0, this.drawTimer - dt);
+    this.sprintFireSuppressTimer = Math.max(0, this.sprintFireSuppressTimer - dt);
     if (this.firing || this.isAds || this.reloading) {
       this.inspectTimer = 0;
     } else if (this.inspectTimer > 0) {
@@ -1340,6 +1381,11 @@ export class FpsEngine {
     if (this.mapData?.dustParticles?.material?.uniforms?.uTime) {
       this.mapData.dustParticles.material.uniforms.uTime.value += dt;
     }
+    if (this.mapData?.animatedObjects?.length) {
+      for (const ao of this.mapData.animatedObjects) {
+        if (ao.obj && ao.spinY) ao.obj.rotation.y += ao.spinY * dt;
+      }
+    }
     if (this.mapData?.detailProps?.length && (this.frameCounter % 6 === 0)) {
       const lodDist = (85 / Math.max(0.5, s.lodBias || 1.0)) * this.dynFogMult;
       const lodDistSq = lodDist * lodDist;
@@ -1362,6 +1408,7 @@ export class FpsEngine {
     this.combat.update(dt, {
       bots: this.bots,
       player: this.player,
+      cameraPos: this.camera.position,
       onHitBot: (b, d, h, wn) => this.handleHitBot(b, d, h, wn, true),
       onPlayerDamage: (dmg, fromPos) => {
         if (this.player.takeDamage(dmg, fromPos)) {
@@ -1536,8 +1583,22 @@ export class FpsEngine {
     this.recoilSpring.update(dt);
     this.recoilRotSpring.update(dt);
 
-    // 2) Differentiated idle breathing & figure-8 walk bob
-    this.bobTime += dt * (this.player.grounded && this.player.speed > 1.2 ? (this.player.sprinting ? 12.5 : 8.5) : 1.8);
+    // 2) Differentiated idle breathing & figure-8 walk bob (interrupt sprint pose on fire/ADS)
+    const sprintTarget = (
+      this.player.sprinting
+      && !this.isAds
+      && !this.reloading
+      && !this.firing
+      && this.fireCooldown <= 0
+      && this.sprintFireSuppressTimer <= 0
+      && this.inspectTimer <= 0
+      && this.meleeSwingTimer <= 0
+    ) ? 1 : 0;
+    const sprintRate = sprintTarget < this.sprintPoseBlend ? 26 : 12;
+    this.sprintPoseBlend += (sprintTarget - this.sprintPoseBlend) * Math.min(1, dt * sprintRate);
+    const sprintT = this.sprintPoseBlend;
+
+    this.bobTime += dt * (this.player.grounded && this.player.speed > 1.2 ? (this.player.sprinting && sprintTarget > 0.5 ? 12.5 : 8.5) : 1.8);
     const movingAmt = this.player.grounded ? Math.min(1, this.player.speed / 8.5) : 0;
     const idleBreathY = Math.sin(this.bobTime * 0.9) * (isPistol ? 0.0022 : 0.0034) * damp;
     const bobAmp = isPistol ? 0.008 : 0.013;
@@ -1553,7 +1614,6 @@ export class FpsEngine {
     const adsY = -eye.y + 0.002;
     const adsZ = isPistol ? -0.31 : -0.34;
 
-    const sprintT = this.player.sprinting && !this.isAds && !this.reloading && this.inspectTimer <= 0 ? 1 : 0;
     const spX = sprintT * (isPistol ? -0.05 : -0.075);
     const spY = sprintT * (isPistol ? -0.065 : -0.045);
     const spZ = sprintT * (isPistol ? 0.03 : 0.04);
@@ -1654,6 +1714,13 @@ export class FpsEngine {
 
     if (this.muzzleFlashMesh) {
       this.muzzleFlashMesh.visible = this.muzzleFlashTimer > 0 && !isHiddenForScope;
+      if (this.muzzleFlashMesh.visible) {
+        const mfScale = (1 - this.adsBlend * 0.45) * (0.85 + Math.random() * 0.3);
+        this.muzzleFlashMesh.scale.setScalar(mfScale);
+        if (this.muzzleFlashMesh.material) {
+          this.muzzleFlashMesh.material.opacity = 0.56 - this.adsBlend * 0.24;
+        }
+      }
       this.muzzleFlashMesh.rotation.z += dt * 40;
     }
 
@@ -1671,11 +1738,16 @@ export class FpsEngine {
 
       const gripR = this.vmWeaponMesh.userData.gripRight || sc.tmpV.set(0, -0.06, 0.09);
       const gripL = this.vmWeaponMesh.userData.gripLeft || sc.tmpV.set(-0.02, -0.03, -0.24);
+      const isOneHandedMelee = isMelee && !this.vmWeaponMesh.userData.isTwoHandedMelee;
 
       sc.targetR.copy(gripR);
       this.vmWeaponMesh.localToWorld(sc.targetR);
 
-      if (this.reloading && reloadPhase < 0.80 && animParts.mag) {
+      if (isOneHandedMelee) {
+        // Keep off-hand anchored off-axis in vmScene space so it never floats across camera during knife swings
+        const cb = this.meleeSwingTimer > 0 ? Math.sin(this.meleeSwingTimer * 18) * 0.06 : 0;
+        sc.targetL.set(-0.36 - cb * 0.4, -0.46 - Math.abs(cb) * 0.3, -0.20 - cb);
+      } else if (this.reloading && reloadPhase < 0.80 && animParts.mag) {
         animParts.mag.getWorldPosition(sc.targetL);
         sc.targetL.y -= 0.04;
       } else if (this.reloading && reloadPhase >= 0.80 && (animParts.bolt || animParts.slide)) {
@@ -1685,6 +1757,10 @@ export class FpsEngine {
         this.vmWeaponMesh.localToWorld(sc.targetL);
       } else {
         sc.targetL.copy(gripL);
+        if (isPistol && this.adsBlend > 0.01) {
+          sc.targetL.y -= 0.018 * this.adsBlend;
+          sc.targetL.x -= 0.006 * this.adsBlend;
+        }
         this.vmWeaponMesh.localToWorld(sc.targetL);
       }
 
@@ -1695,21 +1771,31 @@ export class FpsEngine {
       sc.poleL.set(-0.38, -0.64, -0.18);
 
       this.vmGroup.getWorldQuaternion(sc.handBaseQ);
-      // Right hand: knuckles outer +X, thumb top +Y, fingers wrapping pistol grip
-      sc.tmpE.set(0.22, 0, -1.48, 'XYZ');
+      // Right hand: knuckles outer +X, thumb top +Y, clean knife grip for melee
+      if (isMelee) {
+        sc.tmpE.set(0.06, 0, -1.52, 'XYZ');
+      } else {
+        sc.tmpE.set(0.22, 0, -1.48, 'XYZ');
+      }
       sc.handOffsetQ.setFromEuler(sc.tmpE);
       sc.handQuatR.copy(sc.handBaseQ).multiply(sc.handOffsetQ);
 
-      // Left hand: side-wrap for pistol/vertical grip, supinated C-clamp for handguard/angled grip
-      const underId = w?.config?.attachments?.underbarrel || 'none';
-      const verticalSupport = isPistol || underId === 'vertical_grip' || underId === 'merc_grip';
-      if (verticalSupport) {
-        sc.tmpE.set(0.15, 0.08, 1.48, 'XYZ');
+      // Left hand: tucked low wrap for pistols, side-wrap for vertical grip, steady off-axis for 1H melee
+      if (isOneHandedMelee) {
+        sc.tmpE.set(0.25, 0.35, 1.2, 'XYZ');
+        sc.handQuatL.setFromEuler(sc.tmpE);
       } else {
-        sc.tmpE.set(0.10, 0.14, 1.95, 'XYZ');
+        const underId = w?.config?.attachments?.underbarrel || 'none';
+        if (isPistol) {
+          sc.tmpE.set(0.28, 0.12, 1.24, 'XYZ');
+        } else if (underId === 'vertical_grip' || underId === 'merc_grip') {
+          sc.tmpE.set(0.15, 0.08, 1.48, 'XYZ');
+        } else {
+          sc.tmpE.set(0.10, 0.14, 1.95, 'XYZ');
+        }
+        sc.handOffsetQ.setFromEuler(sc.tmpE);
+        sc.handQuatL.copy(sc.handBaseQ).multiply(sc.handOffsetQ);
       }
-      sc.handOffsetQ.setFromEuler(sc.tmpE);
-      sc.handQuatL.copy(sc.handBaseQ).multiply(sc.handOffsetQ);
 
       solveTwoBoneIK(
         this.vmArms.upperR, this.vmArms.foreR, this.vmArms.handR,
@@ -2048,11 +2134,16 @@ export class FpsEngine {
       reloading: this.reloading,
       reloadTimer: +this.reloadTimer.toFixed(4),
       drawTimer: +this.drawTimer.toFixed(4),
+      sprintPoseBlend: +this.sprintPoseBlend.toFixed(4),
       inspectTimer: +this.inspectTimer.toFixed(4),
       thermalActive: this.thermalActive,
       fxActive: this.fxPool?.getActiveCounts() || null,
       mapId: this.mapData?.id || null,
       hasDustParticles: Boolean(this.mapData?.dustParticles),
+      animatedMapCount: this.mapData?.animatedObjects?.length || 0,
+      radarAngle: this.mapData?.animatedObjects?.[0]?.obj
+        ? +this.mapData.animatedObjects[0].obj.rotation.y.toFixed(4)
+        : null,
       bots: {
         total: this.bots.length,
         alive,

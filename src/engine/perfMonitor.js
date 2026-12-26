@@ -61,6 +61,10 @@ export function estimateSceneVram({ renderer, scene, vmScene, composer = null, m
           if (attrs[k]?.array?.byteLength) geoBytes += attrs[k].array.byteLength;
         }
       }
+      if (obj.isInstancedMesh) {
+        if (obj.instanceMatrix?.array?.byteLength) geoBytes += obj.instanceMatrix.array.byteLength;
+        if (obj.instanceColor?.array?.byteLength) geoBytes += obj.instanceColor.array.byteLength;
+      }
       const mats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : [];
       for (const m of mats) {
         if (!m) continue;

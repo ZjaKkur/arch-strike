@@ -128,10 +128,22 @@ for (const mp of MAP_CATALOG) {
   assert.ok(built.lootSpots.length >= 8, `${mp.id} debe tener >= 8 lootSpots`);
   assert.ok(built.zombieStations.mysteryBox && built.zombieStations.packAPunch && built.zombieStations.perks.length === 4, `${mp.id} estaciones zombies incompletas`);
 
-  if (mp.id === 'dust_arena') {
-    assert.equal(built.colliders.length, 33, 'Dust Arena debe conservar exactamente 33 colisionadores');
-    assert.equal(built.ramps.length, 4, 'Dust Arena debe conservar exactamente 4 rampas');
-    assert.equal(built.waypoints.length, 22, 'Dust Arena debe conservar exactamente 22 waypoints');
+  const EXACT_INVARIANTS = {
+    dust_arena: [33, 4, 22],
+    nuketown_2099: [34, 2, 15],
+    shipment_yard: [25, 0, 16],
+    rust_foundry: [23, 2, 13],
+    mirage_kasbah: [21, 5, 17],
+    blackout_island: [38, 6, 21],
+  };
+  if (EXACT_INVARIANTS[mp.id]) {
+    const [expC, expR, expW] = EXACT_INVARIANTS[mp.id];
+    assert.equal(built.colliders.length, expC, `${mp.id} debe conservar exactamente ${expC} colisionadores`);
+    assert.equal(built.ramps.length, expR, `${mp.id} debe conservar exactamente ${expR} rampas`);
+    assert.equal(built.waypoints.length, expW, `${mp.id} debe conservar exactamente ${expW} waypoints`);
+  }
+  if (mp.id === 'blackout_island') {
+    assert.ok(Array.isArray(built.animatedObjects) && built.animatedObjects.length >= 1, 'blackout_island debe exponer animatedObjects (radar)');
   }
 
   for (const team of ['blue', 'red']) {
@@ -168,18 +180,20 @@ for (const mp of MAP_CATALOG) {
 const manifestPath = path.join(REPO_ROOT, 'assets', 'ASSETS_MANIFEST.json');
 assert.ok(fs.existsSync(manifestPath), 'Falta assets/ASSETS_MANIFEST.json');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
-assert.ok(Array.isArray(manifest.assets) && manifest.assets.length >= 25, 'Manifiesto de assets incompleto');
+assert.ok(Array.isArray(manifest.assets) && manifest.assets.length >= 55, `Manifiesto Stage 2 incompleto: ${manifest.assets?.length}`);
 assert.ok(manifest.totalSizeMB <= 8.0, `Peso total GLB supera 8 MB: ${manifest.totalSizeMB} MB`);
 
 const gltfLoader = new GLTFLoader();
 let totalDiskBytes = 0;
 let propsDiskBytes = 0;
+const catBytes = {};
 
 for (const entry of manifest.assets) {
   const fullPath = path.join(REPO_ROOT, 'public', entry.path);
   assert.ok(fs.existsSync(fullPath), `Falta GLB en disco: ${fullPath}`);
   const buf = fs.readFileSync(fullPath);
   totalDiskBytes += buf.byteLength;
+  catBytes[entry.category] = (catBytes[entry.category] || 0) + buf.byteLength;
   if (entry.category === 'prop_dust_arena') propsDiskBytes += buf.byteLength;
 
   const sizeKB = buf.byteLength / 1024;
@@ -202,6 +216,11 @@ for (const entry of manifest.assets) {
       }
     }
   });
+
+  if (entry.id === 'prop_dust_canopy' || entry.id === 'prop_mirage_canopy') {
+    const bb = new THREE.Box3().setFromObject(gltf.scene);
+    assert.ok(bb.min.y <= 0.05 && bb.min.y >= -0.05, `${entry.id} debe tener postes anclados en y=0, min.y=${bb.min.y.toFixed(3)}`);
+  }
 
   if (entry.id === 'soldier_base') {
     assert.ok(boneCount >= 22 && boneCount <= 32, `soldier_base huesos fuera de 22..32: ${boneCount}`);
@@ -233,5 +252,7 @@ for (const entry of manifest.assets) {
 assert.ok(propsDiskBytes / (1024 * 1024) <= 3.5, `Props Dust Arena exceden 3.5 MB: ${(propsDiskBytes / 1048576).toFixed(2)} MB`);
 assert.ok(totalDiskBytes / (1024 * 1024) <= 8.0, `Assets totales exceden 8 MB: ${(totalDiskBytes / 1048576).toFixed(2)} MB`);
 
+const catSummary = Object.entries(catBytes).map(([k, v]) => `${k}=${(v / 1024).toFixed(1)}KB`).join(', ');
+console.log(`GLB CATEGORIES: ${catSummary}`);
 console.log(`GLB MANIFEST OK: ${manifest.assets.length} files parsed, total=${(totalDiskBytes / 1024).toFixed(1)}KB (${(totalDiskBytes / 1048576).toFixed(3)}MB), dustProps=${(propsDiskBytes / 1024).toFixed(1)}KB`);
 console.log(`OK VERIFY_GAME_DATA: ${WEAPON_CATALOG.length} firearms (all 33 ref present), ${MELEE_CATALOG.length} melee, ${EQUIPMENT_CATALOG.length} equipment, ${KILLSTREAK_CATALOG.length} streaks, ${MAP_CATALOG.length} maps.`);
