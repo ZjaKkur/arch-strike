@@ -158,12 +158,13 @@ function ensureHudSkeleton(hudRoot, theme, showMinimap) {
           <span style="color:#4ade80;" data-ref="hpLabel"></span>
           <span style="color:#38bdf8;" data-ref="arLabel"></span>
         </div>
-        <div class="hud-bar hp"><i data-ref="hpBar"></i></div>
-        <div class="hud-bar ar"><i data-ref="arBar"></i></div>
+        <div class="hud-bar hp"><span class="hud-bar-trail" data-ref="hpTrail"></span><i data-ref="hpBar"></i></div>
+        <div class="hud-bar ar"><span class="hud-bar-trail" data-ref="arTrail"></span><i data-ref="arBar"></i></div>
       </div>
       <div class="cod-bottom-right">
         <div class="cod-weapon-name" data-ref="wName"></div>
         <div data-ref="ammoHtml"></div>
+        <div class="cod-low-ammo hidden" data-ref="lowAmmo"></div>
         <div class="cod-gadgets" data-ref="gadgetsRow"></div>
         <div class="cod-gadgets" data-ref="streaksRow"></div>
       </div>
@@ -285,7 +286,7 @@ export function renderHud(hudRoot, data) {
     refs.crosshairWrap.innerHTML = chHtml;
   }
 
-  refs.hitmarker.className = `hitmarker ${data.hitmarker ? '' : 'hidden'} ${data.hitmarkerHead ? 'head' : ''}`;
+  refs.hitmarker.className = `hitmarker ${data.hitmarker ? '' : 'hidden'} ${data.hitmarkerHead ? 'head' : ''} ${data.hitmarkerKill ? 'kill' : ''}`;
 
   if (data.flashIntensity > 0.02) {
     refs.flash.classList.remove('hidden');
@@ -415,13 +416,33 @@ export function renderHud(hudRoot, data) {
     refs.arLabel.textContent = `ESC ${data.armor}`;
     refs.hpBar.style.width = `${hpPct}%`;
     refs.arBar.style.width = `${arPct}%`;
+    if (refs.hpTrail) {
+      const prevHpT = cache.hpTrail ?? hpPct;
+      const nextHpT = hpPct < prevHpT ? Math.max(hpPct, prevHpT - Math.max(0.8, (prevHpT - hpPct) * 0.14)) : hpPct;
+      cache.hpTrail = nextHpT;
+      refs.hpTrail.style.width = `${nextHpT.toFixed(1)}%`;
+    }
+    if (refs.arTrail) {
+      const prevArT = cache.arTrail ?? arPct;
+      const nextArT = arPct < prevArT ? Math.max(arPct, prevArT - Math.max(0.8, (prevArT - arPct) * 0.14)) : arPct;
+      cache.arTrail = nextArT;
+      refs.arTrail.style.width = `${nextArT.toFixed(1)}%`;
+    }
     refs.wName.innerHTML = safeWeapon;
+    const isLowAmmo = data.weaponSlot !== 'melee' && !data.reloading && data.magSize > 0
+      && data.mag <= Math.max(3, Math.ceil(data.magSize * 0.25));
     const ammoHtml = data.weaponSlot === 'melee'
       ? '<span class="ammo-big">∞</span>'
-      : `<span class="ammo-big">${data.reloading ? '...' : data.mag}</span> <span class="ammo-res">/ ${data.reserve}</span>`;
+      : `<span class="ammo-big ${isLowAmmo ? 'low-ammo' : ''}">${data.reloading ? '...' : data.mag}</span> <span class="ammo-res">/ ${data.reserve}</span>`;
     if (cache.ammoHtml !== ammoHtml) {
       cache.ammoHtml = ammoHtml;
       refs.ammoHtml.innerHTML = ammoHtml;
+    }
+    if (refs.lowAmmo) {
+      refs.lowAmmo.classList.toggle('hidden', !isLowAmmo);
+      if (isLowAmmo) {
+        refs.lowAmmo.textContent = data.mag === 0 ? '[R] SIN MUNICIÓN' : '[R] MUNICIÓN BAJA';
+      }
     }
     const gHtml = `
       <span class="gadget-pill">[G] ${escapeHtml(data.lethal.name.split(' ')[0])} ×${data.lethal.count}</span>

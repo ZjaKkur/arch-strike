@@ -114,7 +114,7 @@ export function renderLobby(container, actions) {
           </div>
           <div class="controls-mini">
             <kbd>WASD</kbd> Mover • <kbd>Shift</kbd> Sprint • <kbd>C</kbd>/<kbd>Ctrl</kbd> Agacharse / Slide • <kbd>Espacio</kbd> Salto / Slide-Hop<br/>
-            <kbd>Click Izq</kbd> Disparar • <kbd>Click Der</kbd> Apuntar (ADS) • <kbd>R</kbd> Recargar • <kbd>1/2/3</kbd> Cambiar arma<br/>
+            <kbd>Click Izq</kbd> Disparar • <kbd>Click Der</kbd> Apuntar (ADS) • <kbd>R</kbd> Recargar • <kbd>I</kbd> Inspeccionar • <kbd>1/2/3</kbd> Cambiar arma<br/>
             <kbd>G</kbd>/<kbd>Q</kbd> Letal • <kbd>F</kbd> Táctico • <kbd>5/6/7</kbd> Rachas • <kbd>E</kbd> Estaciones Zombies • <kbd>Tab</kbd> Marcador • <kbd>Alt</kbd> Rueda GTA V
           </div>
         </div>

@@ -22,6 +22,11 @@ export class PlayerController {
     this.yaw = 0;
     this.pitch = 0;
     this.grounded = true;
+    this.wasGrounded = true;
+    this.sprinting = false;
+    this.strafeAmount = 0;
+    this.landingImpact = 0;
+    this.cameraRoll = 0;
     this.crouching = false;
     this.sliding = false;
     this.slideTimer = 0;
@@ -62,6 +67,11 @@ export class PlayerController {
     this.alive = true;
     this.regenDelay = 0;
     this.sliding = false;
+    this.sprinting = false;
+    this.strafeAmount = 0;
+    this.landingImpact = 0;
+    this.cameraRoll = 0;
+    this.wasGrounded = true;
     this.flashIntensity = 0;
     this.stunTimer = 0;
     this.damageFlash = 0;
@@ -106,7 +116,6 @@ export class PlayerController {
   }
 
   update(dt, weaponMobility = 80, isAds = false, activeGameplay = true) {
-    // Timers decay even while paused? No, only during active gameplay
     if (!activeGameplay) return;
 
     this.flashIntensity = Math.max(0, this.flashIntensity - dt * 0.35);
@@ -114,32 +123,31 @@ export class PlayerController {
     this.stimBoost = Math.max(0, this.stimBoost - dt);
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.4);
     this.slideCooldown = Math.max(0, this.slideCooldown - dt);
+    this.landingImpact *= Math.pow(0.002, dt);
 
     if (!this.alive) {
       this.respawnTimer = Math.max(0, this.respawnTimer - dt);
       return;
     }
 
-    // Regeneración natural de salud tras no recibir daño
     if (this.regenDelay > 0) {
       this.regenDelay -= dt;
     } else if (this.health < this.maxHealth) {
       this.health = Math.min(this.maxHealth, this.health + 16 * dt);
     }
 
-    // Fallback look with Arrow keys
     const arrowSpeed = 2.1;
     if (this.keys.has('ArrowLeft')) this.yaw += arrowSpeed * dt;
     if (this.keys.has('ArrowRight')) this.yaw -= arrowSpeed * dt;
     if (this.keys.has('ArrowUp')) this.pitch = Math.min(1.46, this.pitch + arrowSpeed * 0.7 * dt);
     if (this.keys.has('ArrowDown')) this.pitch = Math.max(-1.46, this.pitch - arrowSpeed * 0.7 * dt);
 
-    // Input direction relative to yaw
     let f = 0, r = 0;
     if (this.keys.has('KeyW')) f += 1;
     if (this.keys.has('KeyS')) f -= 1;
     if (this.keys.has('KeyD')) r += 1;
     if (this.keys.has('KeyA')) r -= 1;
+    this.strafeAmount += (r - this.strafeAmount) * Math.min(1, dt * 10);
 
     const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
@@ -151,7 +159,6 @@ export class PlayerController {
     const wantSprint = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && f > 0 && !isAds && !this.crouching;
     const wantCrouch = this.keys.has('KeyC') || this.keys.has('ControlLeft');
 
-    // Slide-hop initiation (Krunker / CoD feel)
     const horizSpeed = Math.hypot(this.vel.x, this.vel.z);
     if (wantCrouch && this.grounded && !this.sliding && this.slideCooldown <= 0 && horizSpeed > 7.4 && wish.lengthSq() > 0) {
       this.sliding = true;
@@ -164,8 +171,8 @@ export class PlayerController {
       audio.playStep(true);
     }
     this.crouching = wantCrouch && !this.sliding;
+    this.sprinting = wantSprint && !this.sliding && horizSpeed > 4.0 && this.grounded;
 
-    // Max movement speed based on weapon mobility
     const mobFactor = Math.max(0.62, Math.min(1.22, weaponMobility / 80));
     const stunMult = this.stunTimer > 0 ? 0.5 : 1.0;
     const stimMult = this.stimBoost > 0 ? 1.28 : 1.0;
@@ -176,7 +183,6 @@ export class PlayerController {
 
     if (this.sliding) {
       this.slideTimer -= dt;
-      // Gentle friction during slide
       const decel = Math.pow(0.28, dt);
       this.vel.x *= decel;
       this.vel.z *= decel;
@@ -191,7 +197,6 @@ export class PlayerController {
       this.vel.z += (targetVz - this.vel.z) * Math.min(1, accel * dt);
     }
 
-    // Jump (also allows Krunker slide-hop momentum boost!)
     if (this.keys.has('Space') && this.grounded) {
       this.vel.y = JUMP_VEL;
       this.grounded = false;
@@ -202,15 +207,12 @@ export class PlayerController {
       }
     }
 
-    // Gravity
     this.vel.y -= GRAVITY * dt;
-
-    // Move horizontally with AABB collision sliding
     this.moveAxis('x', this.vel.x * dt);
     this.moveAxis('z', this.vel.z * dt);
 
-    // Move vertically & resolve ceilings + ground/ramps
     const prevY = this.pos.y;
+    const prevVy = this.vel.y;
     const bodyHeight = this.sliding ? 1.0 : this.crouching ? 1.25 : 1.8;
     this.pos.y += this.vel.y * dt;
     if (this.vel.y > 0) {
@@ -226,7 +228,11 @@ export class PlayerController {
       }
     }
     const groundY = sampleGroundHeight(this.mapData, this.pos.x, this.pos.z, prevY);
+    this.wasGrounded = this.grounded;
     if (this.pos.y <= groundY) {
+      if (!this.wasGrounded && prevVy < -4.5) {
+        this.landingImpact = Math.min(1.0, Math.abs(prevVy) / 14.0);
+      }
       this.pos.y = groundY;
       this.vel.y = 0;
       this.grounded = true;
@@ -234,18 +240,15 @@ export class PlayerController {
       this.grounded = false;
     }
 
-    // Keep inside map outer bounds
     const bound = this.mapData.halfSize - 0.8;
     this.pos.x = Math.max(-bound, Math.min(bound, this.pos.x));
     this.pos.z = Math.max(-bound, Math.min(bound, this.pos.z));
 
     this.speed = Math.hypot(this.vel.x, this.vel.z);
 
-    // Eye height smoothing
     const targetEye = this.sliding ? EYE_SLIDE : this.crouching ? EYE_CROUCH : EYE_STAND;
     this.eyeHeight += (targetEye - this.eyeHeight) * Math.min(1, dt * 13);
 
-    // Head bob & footstep audio
     let bobY = 0;
     if (this.grounded && this.speed > 1.2 && !this.sliding && !isAds) {
       this.bobPhase += dt * (this.speed * 1.18);
@@ -257,10 +260,14 @@ export class PlayerController {
       }
     }
 
-    this.camera.position.set(this.pos.x, this.pos.y + this.eyeHeight + bobY, this.pos.z);
+    const targetRoll = isAds ? 0 : (-this.strafeAmount * 0.024 + (this.sliding ? 0.055 : 0));
+    this.cameraRoll += (targetRoll - this.cameraRoll) * Math.min(1, dt * 10);
+
+    this.camera.position.set(this.pos.x, this.pos.y + this.eyeHeight + bobY - this.landingImpact * 0.14, this.pos.z);
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
+    this.camera.rotation.z = this.cameraRoll;
   }
 
   moveAxis(axis, delta) {

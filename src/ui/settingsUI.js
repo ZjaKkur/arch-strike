@@ -137,6 +137,7 @@ export function renderSettings(container, actions) {
           </div>
           <button class="btn-primary-sm" id="btn-apply-hw-rec">Aplicar Recomendado (${escapeHtml(recPreset.label.split(' (')[0])})</button>
         </div>
+        ${hw.isWebKitMaskedGpu ? `<div class="hw-optimus-warn">WebKit2GTK en Linux detectado: el navegador enmascara la GPU real como "Apple GPU" por privacidad. Se recomienda el perfil <strong>Rendimiento</strong> (ideal para ThinkPad T420; puedes cambiarlo en cualquier momento).</div>` : ''}
         ${hw.isIntegratedOnWindows ? `<div class="hw-optimus-warn">Aviso Windows: se detectó GPU integrada o renderizador por software. Para máximo rendimiento en laptops Optimus (ej. ThinkPad P50 / Quadro M2000M), asigna el navegador/ejecutable a la GPU dedicada en Configuración de Gráficos de Windows.</div>` : ''}
       </div>
 

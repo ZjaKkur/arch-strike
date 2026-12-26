@@ -38,12 +38,31 @@ function createContactShadowTexture() {
   return tex;
 }
 
+function createStudioBackdropTexture() {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createRadialGradient(256, 134, 18, 256, 134, 248);
+  grad.addColorStop(0, 'rgba(46, 72, 102, 0.92)');
+  grad.addColorStop(0.5, 'rgba(34, 54, 79, 0.56)');
+  grad.addColorStop(1, 'rgba(16, 24, 36, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  return tex;
+}
+
 export class ArmoryScene {
   constructor(container) {
     this.container = container;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#0c1118');
-    this.scene.fog = new THREE.Fog('#0c1118', 5.5, 16.5);
+    this.scene.background = new THREE.Color('#101824');
+    this.scene.fog = new THREE.Fog('#101824', 6.5, 18);
 
     const w = container.clientWidth || 800;
     const h = container.clientHeight || 500;
@@ -61,18 +80,18 @@ export class ArmoryScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.toneMappingExposure = 1.24;
     this.renderer.shadowMap.enabled = useShadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    // Three-point studio lighting + calibrated hemisphere bounce
+    // Three-point studio lighting + calibrated hemisphere bounce + grazing top-back edge rim
     this.envRT = null;
     this.currentIblQ = null;
-    this.hemi = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95);
+    this.hemi = new THREE.HemisphereLight(0xe0efff, 0x2a384b, 1.05);
     this.scene.add(this.hemi);
 
-    this.keyLight = new THREE.DirectionalLight(0xfffaf0, 2.35);
+    this.keyLight = new THREE.DirectionalLight(0xfffaf0, 2.45);
     this.keyLight.position.set(2.5, 3.8, 3.2);
     this.keyLight.castShadow = useShadows;
     this.keyLight.shadow.mapSize.set(1024, 1024);
@@ -86,20 +105,38 @@ export class ArmoryScene {
     this.keyLight.shadow.normalBias = 0.015;
     this.scene.add(this.keyLight);
 
-    const fill = new THREE.DirectionalLight(0x7dd3fc, 1.25);
+    const fill = new THREE.DirectionalLight(0x93c5fd, 1.6);
     fill.position.set(-3.2, 1.4, -2.0);
     this.scene.add(fill);
     const rim = new THREE.DirectionalLight(0xf59e0b, 0.9);
     rim.position.set(0.4, 1.8, -3.5);
     this.scene.add(rim);
-    const frontFill = new THREE.DirectionalLight(0xe2e8f0, 0.88);
+    const topEdgeRim = new THREE.DirectionalLight(0xdbeafe, 1.85);
+    topEdgeRim.position.set(0.7, 3.1, -3.1);
+    this.scene.add(topEdgeRim);
+    const frontFill = new THREE.DirectionalLight(0xe2e8f0, 1.12);
     frontFill.position.set(0.6, 0.9, 3.4);
     this.scene.add(frontFill);
+
+    // Subtle vertical studio backdrop glow plane behind turntable for dark weapon silhouettes
+    this.backdropTex = createStudioBackdropTexture();
+    this.backdrop = new THREE.Mesh(
+      new THREE.PlaneGeometry(7.2, 4.0),
+      new THREE.MeshBasicMaterial({
+        map: this.backdropTex || undefined,
+        color: this.backdropTex ? '#ffffff' : '#22364f',
+        transparent: true,
+        opacity: this.backdropTex ? 1.0 : 0.25,
+        depthWrite: false,
+      })
+    );
+    this.backdrop.position.set(0, 0.18, -2.35);
+    this.scene.add(this.backdrop);
 
     // Tactical turntable grid floor
     this.floor = new THREE.Mesh(
       new THREE.CylinderGeometry(1.6, 1.7, 0.08, 48),
-      new THREE.MeshStandardMaterial({ color: '#161f2c', roughness: 0.58, metalness: 0.35 })
+      new THREE.MeshStandardMaterial({ color: '#1b2636', roughness: 0.56, metalness: 0.32 })
     );
     this.floor.position.y = -0.36;
     this.floor.receiveShadow = true;
@@ -122,7 +159,7 @@ export class ArmoryScene {
 
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(1.38, 1.42, 48),
-      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.38, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.42, side: THREE.DoubleSide })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = -0.315;
@@ -172,12 +209,12 @@ export class ArmoryScene {
         if (this.envRT) {
           this.scene.environment = this.envRT.texture;
           if ('environmentIntensity' in this.scene) {
-            this.scene.environmentIntensity = iblQ === 'high' ? 0.72 : 0.52;
+            this.scene.environmentIntensity = iblQ === 'high' ? 0.92 : 0.68;
           }
         }
       }
-      this.hemi.intensity = iblQ !== 'off' ? 0.76 : 1.38;
-      this.keyLight.intensity = iblQ !== 'off' ? 2.25 : 2.55;
+      this.hemi.intensity = iblQ !== 'off' ? 0.88 : 1.48;
+      this.keyLight.intensity = iblQ !== 'off' ? 2.38 : 2.68;
     }
     const useShadows = s.shadows === 'medium' || s.shadows === 'high';
     this.renderer.shadowMap.enabled = useShadows;
@@ -319,6 +356,16 @@ export class ArmoryScene {
       this.camera.position.set(cx, cy, cz);
       this.camera.lookAt(this.target);
 
+      if (this.backdrop) {
+        const backDist = 2.4;
+        this.backdrop.position.set(
+          this.target.x - Math.sin(this.yaw) * backDist,
+          this.target.y + 0.16,
+          this.target.z - Math.cos(this.yaw) * backDist
+        );
+        this.backdrop.rotation.set(0, this.yaw, 0);
+      }
+
       this.holder.position.y = Math.sin(this.time * 1.4) * 0.018;
       if (this.contactShadow) {
         this.contactShadow.rotation.z = this.yaw - Math.PI * 0.5;
@@ -353,6 +400,13 @@ export class ArmoryScene {
     if (this.keyLight?.shadow?.map) {
       this.keyLight.shadow.map.dispose();
       this.keyLight.shadow.map = null;
+    }
+    if (this.backdropTex) {
+      this.backdropTex.dispose();
+      this.backdropTex = null;
+    }
+    if (this.contactShadow?.material?.map) {
+      this.contactShadow.material.map.dispose();
     }
     disposeObject3D(this.scene);
     this.renderer.dispose();

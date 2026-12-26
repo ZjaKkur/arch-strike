@@ -1,6 +1,70 @@
 // Detección no intrusiva de capacidades WebGL/GPU (singleton cacheado, seguro en Node headless)
 let cachedInfo = null;
 
+export function classifyHardwareCapabilities({
+  webglVersion = 0,
+  maxTextureSize = 2048,
+  maxVertexUniformVectors = 128,
+  maxSamples = 0,
+  maxAnisotropy = 1,
+  halfFloatColorBuffer = false,
+  floatColorBuffer = false,
+  vendor = '',
+  renderer = '',
+  unmaskedVendor = '',
+  unmaskedRenderer = '',
+  navStr = '',
+} = {}) {
+  const gpuStr = `${unmaskedRenderer} ${renderer} ${unmaskedVendor}`.trim();
+  const isSoftwareRenderer = /swiftshader|llvmpipe|softpipe|lavapipe|software rasterizer|microsoft basic render/i.test(gpuStr);
+  const isLlvmpipe = /llvmpipe|softpipe/i.test(gpuStr);
+  const isLegacyGpu = /hd graphics 3000|hd graphics 2000|sandy bridge|ivy bridge|gma /i.test(gpuStr)
+    || webglVersion < 2
+    || maxTextureSize < 4096;
+  const isDiscreteGpu = !isSoftwareRenderer && /nvidia|quadro|geforce|rtx|gtx|radeon rx|radeon pro|arc a/i.test(gpuStr);
+
+  const isWindows = /win32|win64|windows/i.test(navStr);
+  const isLinux = /linux/i.test(navStr) && !/android/i.test(navStr);
+  const isApplePlatform = /macintosh|mac os x|iphone|ipad|ipod/i.test(navStr);
+  const isWebKitMaskedGpu = /apple gpu/i.test(gpuStr) && (isLinux || !isApplePlatform);
+  const isIntegratedOnWindows = isWindows
+    && (/intel\(r\)\s*(hd|uhd|iris)|amd radeon\(tm\) graphics/i.test(gpuStr) || isSoftwareRenderer);
+
+  let recommendedPreset = 'balanced';
+  if (webglVersion < 2 || isLlvmpipe) recommendedPreset = 'ultra_low';
+  else if (isSoftwareRenderer || isLegacyGpu || isWebKitMaskedGpu) recommendedPreset = 'performance';
+  else if (isDiscreteGpu) recommendedPreset = 'high';
+
+  const displayGpu = (unmaskedRenderer || renderer || 'GPU WebGL').replace(/ANGLE \((.*)\)/i, '$1').slice(0, 72);
+  const summaryLabel = isWebKitMaskedGpu
+    ? `${webglVersion === 2 ? 'WebGL2' : 'WebGL1'} • GPU enmascarada (WebKit2GTK Linux → Rendimiento)`
+    : `${webglVersion === 2 ? 'WebGL2' : 'WebGL1'} • ${displayGpu}`;
+
+  return {
+    available: webglVersion > 0,
+    webglVersion,
+    maxTextureSize,
+    maxVertexUniformVectors,
+    maxSamples,
+    maxAnisotropy,
+    halfFloatColorBuffer,
+    floatColorBuffer,
+    vendor,
+    renderer,
+    unmaskedVendor,
+    unmaskedRenderer,
+    isSoftwareRenderer,
+    isLegacyGpu,
+    isWindows,
+    isLinux,
+    isWebKitMaskedGpu,
+    isIntegratedOnWindows,
+    isDiscreteGpu,
+    recommendedPreset,
+    summaryLabel,
+  };
+}
+
 function fallbackHeadlessInfo() {
   return {
     available: false,
@@ -18,6 +82,8 @@ function fallbackHeadlessInfo() {
     isSoftwareRenderer: false,
     isLegacyGpu: true,
     isWindows: false,
+    isLinux: false,
+    isWebKitMaskedGpu: false,
     isIntegratedOnWindows: false,
     isDiscreteGpu: false,
     recommendedPreset: 'performance',
@@ -84,29 +150,8 @@ export function probeHardware(forceRefresh = false) {
       unmaskedRenderer = String(gl.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL) || '');
     }
 
-    const gpuStr = `${unmaskedRenderer} ${renderer} ${unmaskedVendor}`.trim();
-    const isSoftwareRenderer = /swiftshader|llvmpipe|softpipe|lavapipe|software rasterizer|microsoft basic render/i.test(gpuStr);
-    const isLlvmpipe = /llvmpipe|softpipe/i.test(gpuStr);
-    const isLegacyGpu = /hd graphics 3000|hd graphics 2000|sandy bridge|ivy bridge|gma /i.test(gpuStr)
-      || webglVersion < 2
-      || maxTextureSize < 4096;
-    const isDiscreteGpu = !isSoftwareRenderer && /nvidia|quadro|geforce|rtx|gtx|radeon rx|radeon pro|arc a/i.test(gpuStr);
-
     const navStr = `${navigator.userAgent || ''} ${navigator.platform || ''}`;
-    const isWindows = /win32|win64|windows/i.test(navStr);
-    const isIntegratedOnWindows = isWindows
-      && (/intel\(r\)\s*(hd|uhd|iris)|amd radeon\(tm\) graphics/i.test(gpuStr) || isSoftwareRenderer);
-
-    let recommendedPreset = 'balanced';
-    if (webglVersion < 2 || isLlvmpipe) recommendedPreset = 'ultra_low';
-    else if (isSoftwareRenderer || isLegacyGpu) recommendedPreset = 'performance';
-    else if (isDiscreteGpu) recommendedPreset = 'high';
-
-    const displayGpu = (unmaskedRenderer || renderer || 'GPU WebGL').replace(/ANGLE \((.*)\)/i, '$1').slice(0, 72);
-    const summaryLabel = `${webglVersion === 2 ? 'WebGL2' : 'WebGL1'} • ${displayGpu}`;
-
-    cachedInfo = {
-      available: true,
+    cachedInfo = classifyHardwareCapabilities({
       webglVersion,
       maxTextureSize,
       maxVertexUniformVectors,
@@ -118,14 +163,8 @@ export function probeHardware(forceRefresh = false) {
       renderer,
       unmaskedVendor,
       unmaskedRenderer,
-      isSoftwareRenderer,
-      isLegacyGpu,
-      isWindows,
-      isIntegratedOnWindows,
-      isDiscreteGpu,
-      recommendedPreset,
-      summaryLabel,
-    };
+      navStr,
+    });
   } finally {
     try {
       gl.getExtension('WEBGL_lose_context')?.loseContext();

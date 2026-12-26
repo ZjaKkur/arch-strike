@@ -15,7 +15,7 @@ build:
 	@NEED_BUILD=0; \
 	if [ ! -f dist/index.html ] || [ "$(FORCE_BUILD)" = "1" ]; then \
 		NEED_BUILD=1; \
-	elif [ -n "$$(find src index.html package.json vite.config.js -newer dist/index.html 2>/dev/null)" ]; then \
+	elif [ -n "$$(find src public index.html package.json vite.config.js -newer dist/index.html 2>/dev/null)" ]; then \
 		NEED_BUILD=1; \
 	fi; \
 	if [ "$$NEED_BUILD" = "1" ]; then \

@@ -1,7 +1,9 @@
 // Constructor procedural de los 6 mapas tácticos en Three.js + colisionadores AABB, rampas,
 // grafo de waypoints para IA, spawns, zonas Dominación A/B/C, banderas CTF, loot BR y estaciones Zombies.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MAP_BY_ID } from './mapCatalog.js';
+import { assetManager } from '../assets/assetManager.js';
 
 const texCache = new Map();
 
@@ -161,6 +163,7 @@ class MapBuilderCtx {
     this.textureQuality = opts.textureQuality || (perf ? 256 : 512);
     this.anisotropy = Math.max(1, opts.anisotropy || 1);
     this.propDensity = opts.propDensity || (perf ? 'low' : 'medium');
+    this.particlesEnabled = opts.particles !== false;
     this.lodBias = opts.lodBias || 1.0;
 
     this.group = new THREE.Group();
@@ -169,6 +172,7 @@ class MapBuilderCtx {
     this.waypoints = [];
     this.props = [];
     this.detailProps = [];
+    this.dustParticles = null;
     this.teamSpawns = { blue: [], red: [] };
     this.ffaSpawns = [];
     this.dominationZones = [];
@@ -204,6 +208,7 @@ class MapBuilderCtx {
       terracotta: makeMat('terracotta', '#b56547', '#82432c', 'grid', mOpts()),
       steel: makeMat('steel', '#5b6573', '#374151', 'grid', mOpts({ metalness: 0.62, roughness: 0.38 })),
       woodDoor: makeMat('woodDoor', '#6b4728', '#422914', 'crate', mOpts()),
+      fabric: makeMat('fabric', '#d6c39c', '#bda77e', 'grid', mOpts({ roughness: 0.92, metalness: 0.0 })),
       windowGlass: new THREE.MeshBasicMaterial({ color: '#1e3a5f', transparent: true, opacity: 0.5 }),
     };
   }
@@ -227,6 +232,45 @@ class MapBuilderCtx {
     this.group.add(mesh);
     this.detailProps.push(mesh);
     return mesh;
+  }
+
+  addModularProp(id, x, y, z, opts = {}) {
+    const rank = { low: 0, medium: 1, high: 2 };
+    const minDensity = opts.minDensity || 'low';
+    if ((rank[this.propDensity] ?? 1) < (rank[minDensity] ?? 1)) return null;
+    if (!assetManager.has(id)) return null;
+
+    const clone = assetManager.cloneModel(id);
+    if (!clone) return null;
+    clone.position.set(x, y, z);
+    if (opts.rotY) clone.rotation.y = opts.rotY;
+    if (opts.scale) {
+      if (typeof opts.scale === 'number') clone.scale.setScalar(opts.scale);
+      else clone.scale.set(opts.scale[0], opts.scale[1], opts.scale[2]);
+    }
+
+    const matMap = {
+      mat_sand: this.mats.sand,
+      mat_sand_dark: this.mats.sandDark,
+      mat_terracotta: this.mats.terracotta,
+      mat_wood: this.mats.woodDoor,
+      mat_crate: this.mats.crate,
+      mat_steel: this.mats.steel,
+      mat_fabric: this.mats.fabric,
+    };
+
+    clone.traverse((o) => {
+      if (!o.isMesh) return;
+      const mn = o.material?.name || '';
+      if (matMap[mn]) o.material = matMap[mn];
+      o.castShadow = opts.castShadow !== undefined ? Boolean(opts.castShadow && this.castShadows) : Boolean(this.castShadows && !opts.isDetail);
+      o.receiveShadow = this.castShadows;
+      if (opts.isDetail) o.userData.isDetailProp = true;
+    });
+
+    this.group.add(clone);
+    this.props.push(clone);
+    return clone;
   }
 
   addBox(x, y, z, w, h, d, mat, opts = {}) {
@@ -254,6 +298,25 @@ class MapBuilderCtx {
   }
 
   addCrate(x, y, z, s = 2.0) {
+    if (this.mapDef.id === 'dust_arena' && assetManager.has('prop_dust_crate')) {
+      this.colliders.push({
+        minX: x - s / 2,
+        maxX: x + s / 2,
+        minY: y,
+        maxY: y + s,
+        minZ: z - s / 2,
+        maxZ: z + s / 2,
+        penetrable: true,
+        tag: 'crate',
+        mesh: null,
+      });
+      return this.addModularProp('prop_dust_crate', x, y, z, {
+        scale: s,
+        castShadow: true,
+        minDensity: 'low',
+        isDetail: false,
+      });
+    }
     return this.addBox(x, y, z, s, s, s, this.mats.crate, { penetrable: true, tag: 'crate' });
   }
 
@@ -442,6 +505,62 @@ function buildDustArena(ctx) {
   ctx.addDetailTrim(28, 6.2, -14, 2.9, 0.32, 22.4, ctx.mats.terracotta, 'high');
   ctx.addDetailTrim(-28, 6.2, -12, 2.9, 0.32, 22.4, ctx.mats.terracotta, 'high');
   ctx.addDetailTrim(34, 2.2, -37.2, 18.2, 0.28, 0.45, ctx.mats.sand, 'high');
+
+  // Vertical Slice modular PBR architecture & props (zero collider/spawn/waypoint changes!)
+  // Iconic sandstone archways framing Mid, A Long, and B Tunnels
+  ctx.addModularProp('prop_dust_arch', 0, 0, 0, { minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_dust_arch', 28, 0, 3, { rotY: Math.PI / 2, minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_dust_arch', -28, 0, 4, { rotY: Math.PI / 2, minDensity: 'low', castShadow: true });
+
+  // Overhead sun-tarp canopies casting desert shade
+  ctx.addModularProp('prop_dust_canopy', 0, 6.25, -4.2, { minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_dust_canopy', 34, 6.0, -30, { minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_dust_canopy', -34, 5.8, -30, { minDensity: 'low', castShadow: true });
+  ctx.addModularProp('prop_dust_canopy', 16, 5.6, 36, { rotY: 0.12, minDensity: 'medium', castShadow: false });
+  ctx.addModularProp('prop_dust_canopy', -16, 5.6, -36, { rotY: -0.1, minDensity: 'medium', castShadow: false });
+
+  // Recessed wooden doorframes on side corridors
+  ctx.addModularProp('prop_dust_doorframe', 26.65, 0, -14, { rotY: Math.PI / 2, minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_dust_doorframe', -26.65, 0, -12, { rotY: Math.PI / 2, minDensity: 'medium', isDetail: true });
+
+  // Shuttered sandstone windows
+  [
+    [-11, 2.8, 1.15, 0], [11, 2.8, 1.15, 0],
+    [-11, 2.8, -1.15, Math.PI], [11, 2.8, -1.15, Math.PI],
+    [26.65, 2.7, 18, Math.PI / 2], [-26.65, 2.7, 18, -Math.PI / 2],
+    [34, 3.2, -47.7, 0], [-34, 3.2, -47.7, 0],
+  ].forEach(([wx, wy, wz, ry]) => {
+    ctx.addModularProp('prop_dust_window', wx, wy, wz, { rotY: ry, minDensity: 'medium', isDetail: true });
+  });
+
+  // Steel safety railings along elevated Catwalk & A/B Site back edges
+  ctx.addModularProp('prop_dust_railing', 10, 2.2, -26.35, { scale: [2.0, 1, 1], minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_dust_railing', 18, 2.2, -26.35, { scale: [2.0, 1, 1], minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_dust_railing', 30, 2.2, -36.8, { scale: [2.0, 1, 1], minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_dust_railing', 38, 2.2, -36.8, { scale: [2.0, 1, 1], minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_dust_railing', 42.8, 2.2, -30, { rotY: Math.PI / 2, scale: [2.8, 1, 1], minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_dust_railing', -34, 1.8, -35.8, { scale: [3.6, 1, 1], minDensity: 'medium', isDetail: true });
+
+  // Tactical barrels tucked beside crates and wall corners (clear of lanes/spawns)
+  [
+    [-17.2, 0, 2.0], [17.2, 0, -2.0], [25.8, 0, -18], [-25.8, 0, -16],
+    [41.2, 2.2, -26.5], [-40.5, 1.8, -26.5], [1.9, 0, 14.5], [-1.9, 0, -14.5],
+  ].forEach(([bx, by, bz]) => {
+    ctx.addModularProp('prop_dust_barrel', bx, by, bz, { minDensity: 'low', castShadow: true });
+  });
+
+  // Sandstone rubble clusters on high density
+  [
+    [-44, 0, 12, 0.2], [44, 0, -10, 1.1], [-24, 0, 24, 0.8], [24, 0, -4, 2.0],
+    [-6, 0, 44, 0.5], [12, 0, -44, 1.7], [42, 0, 28, 2.6], [-42, 0, -22, 0.9],
+  ].forEach(([rx, ry, rz, rot]) => {
+    ctx.addModularProp('prop_dust_rubble', rx, ry, rz, { rotY: rot, minDensity: 'high', isDetail: true });
+  });
+
+  // Aggressive static mergeGeometries batching per material/shadow bucket
+  mergeStaticMapMeshes(ctx);
+  // Single-draw-call ambient desert dust motes
+  buildDustAmbientParticles(ctx);
 
   ctx.teamSpawns = {
     blue: [[0, 0, 38], [-12, 0, 38], [12, 0, 38], [-24, 0, 38], [24, 0, 38], [0, 0, 32]],
@@ -818,6 +937,150 @@ function buildBlackoutIsland(ctx) {
   ]);
 }
 
+function mergeStaticMapMeshes(ctx) {
+  ctx.group.updateMatrixWorld(true);
+  const matIds = new Map();
+  let nextMatId = 0;
+  const getMatId = (mat) => {
+    if (!matIds.has(mat)) matIds.set(mat, nextMatId++);
+    return matIds.get(mat);
+  };
+
+  const buckets = new Map();
+  const toRemove = [];
+  ctx.group.traverse((o) => {
+    if (!o.isMesh || !o.geometry || o.isPoints || o.isInstancedMesh) return;
+    if (o.material?.transparent && (o.material.opacity ?? 1) < 0.99) return;
+    const mat = o.material;
+    const isDetail = Boolean(o.userData?.isDetailProp);
+    const wp = new THREE.Vector3();
+    wp.setFromMatrixPosition(o.matrixWorld);
+    const key = isDetail
+      ? `D|${getMatId(mat)}|${wp.x >= 0 ? 1 : 0}_${wp.z >= 0 ? 1 : 0}`
+      : `S|${getMatId(mat)}|${o.castShadow ? 1 : 0}`;
+
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { mat, castShadow: Boolean(o.castShadow && !isDetail), receiveShadow: ctx.castShadows, isDetail, geos: [] };
+      buckets.set(key, bucket);
+    }
+
+    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    g.applyMatrix4(o.matrixWorld);
+    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!g.attributes.uv) {
+      const count = g.attributes.position.count;
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    for (const attr of Object.keys(g.attributes)) {
+      if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') {
+        g.deleteAttribute(attr);
+      }
+    }
+    bucket.geos.push(g);
+    toRemove.push(o);
+  });
+
+  // Remove unmerged meshes & prop wrapper groups safely
+  for (const m of toRemove) {
+    if (m.parent) m.parent.remove(m);
+    if (!m.geometry?.userData?.sharedAsset) m.geometry.dispose();
+  }
+  for (const prop of ctx.props) {
+    if (prop.parent) prop.parent.remove(prop);
+  }
+  ctx.props.length = 0;
+
+  const newDetailProps = [];
+  for (const bucket of buckets.values()) {
+    if (!bucket.geos.length) continue;
+    const merged = mergeGeometries(bucket.geos, false);
+    for (const g of bucket.geos) g.dispose();
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, bucket.mat);
+    mesh.castShadow = bucket.castShadow;
+    mesh.receiveShadow = bucket.receiveShadow;
+    if (bucket.isDetail) {
+      merged.computeBoundingBox();
+      const center = new THREE.Vector3();
+      merged.boundingBox.getCenter(center);
+      merged.translate(-center.x, -center.y, -center.z);
+      mesh.position.copy(center);
+      mesh.userData.isDetailProp = true;
+      newDetailProps.push(mesh);
+    }
+    ctx.group.add(mesh);
+  }
+  ctx.detailProps = newDetailProps;
+}
+
+function buildDustAmbientParticles(ctx) {
+  if (!ctx.particlesEnabled || typeof document === 'undefined') return;
+  const count = ctx.propDensity === 'low' ? 70 : ctx.propDensity === 'high' ? 160 : 110;
+  const positions = new Float32Array(count * 3);
+  const phases = new Float32Array(count);
+  const speeds = new Float32Array(count);
+  const half = (ctx.mapDef.size || 96) * 0.48;
+  const rand = (n) => {
+    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+    return x - Math.floor(x);
+  };
+  for (let i = 0; i < count; i++) {
+    positions[i * 3] = (rand(i * 3 + 1) * 2 - 1) * half;
+    positions[i * 3 + 1] = 0.6 + rand(i * 3 + 2) * 8.5;
+    positions[i * 3 + 2] = (rand(i * 3 + 3) * 2 - 1) * half;
+    phases[i] = rand(i * 7 + 5) * Math.PI * 2;
+    speeds[i] = 0.45 + rand(i * 11 + 9) * 0.9;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+  geo.setAttribute('aSpeed', new THREE.BufferAttribute(speeds, 1));
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color('#f4e2bc') },
+      uSpan: { value: half * 2 },
+    },
+    vertexShader: `
+      attribute float aPhase;
+      attribute float aSpeed;
+      uniform float uTime;
+      uniform float uSpan;
+      varying float vAlpha;
+      void main() {
+        vec3 p = position;
+        float halfSpan = uSpan * 0.5;
+        p.x = mod(p.x + uTime * aSpeed * 1.15 + halfSpan, uSpan) - halfSpan;
+        p.y += sin(uTime * 0.55 + aPhase) * 0.42;
+        p.z = mod(p.z + sin(uTime * 0.25 + aPhase) * 1.8 + halfSpan, uSpan) - halfSpan;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = clamp(24.0 / max(1.5, -mv.z), 1.6, 5.2);
+        vAlpha = smoothstep(56.0, 12.0, -mv.z) * (0.28 + 0.16 * sin(uTime + aPhase));
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - vec2(0.5));
+        if (d > 0.5) discard;
+        float soft = smoothstep(0.5, 0.08, d);
+        gl_FragColor = vec4(uColor, soft * vAlpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.name = 'ambient_dust_motes';
+  pts.frustumCulled = false;
+  ctx.group.add(pts);
+  ctx.dustParticles = pts;
+}
+
 export function buildMap(mapId, options = {}) {
   const mapDef = MAP_BY_ID[mapId] || MAP_BY_ID.dust_arena;
   const ctx = new MapBuilderCtx(mapDef, options);
@@ -837,6 +1100,7 @@ export function buildMap(mapId, options = {}) {
     def: mapDef,
     group: ctx.group,
     detailProps: ctx.detailProps,
+    dustParticles: ctx.dustParticles,
     colliders: ctx.colliders,
     ramps: ctx.ramps,
     waypoints: ctx.waypoints,

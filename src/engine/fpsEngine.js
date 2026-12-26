@@ -22,6 +22,9 @@ import { disposeObject3D } from '../utils/dispose3d.js';
 import { probeHardware } from './hardwareProbe.js';
 import { PerfMonitor } from './perfMonitor.js';
 import { setupWorldLighting } from './lightingRig.js';
+import { FxPool } from './fxPool.js';
+import { assetManager } from '../assets/assetManager.js';
+import { Spring1D, Spring3D, Pendulum2D, solveTwoBoneIK } from '../utils/motion.js';
 
 class ViewmodelRenderPass extends Pass {
   constructor(scene, camera) {
@@ -101,10 +104,12 @@ export class FpsEngine {
     this.mapData = null;
     this.player = null;
     this.combat = null;
+    this.fxPool = null;
     this.mode = null;
     this.bots = [];
     this.vmGroup = null;
     this.vmWeaponMesh = null;
+    this.vmArms = null;
     this.muzzleFlashMesh = null;
 
     // Equipped weapons state
@@ -113,12 +118,17 @@ export class FpsEngine {
     this.lethalState = { id: 'f1_frag', def: EQUIPMENT_BY_ID.f1_frag, count: 2 };
     this.tacticalState = { id: 'flashbang', def: EQUIPMENT_BY_ID.flashbang, count: 2 };
 
-    // Weapon feel timers
+    // Weapon feel timers & spring physics
     this.firing = false;
     this.fireCooldown = 0;
     this.burstRemaining = 0;
     this.reloading = false;
     this.reloadTimer = 0;
+    this.reloadDuration = 1.6;
+    this.inspectTimer = 0;
+    this.inspectDuration = 2.6;
+    this.drawTimer = 0;
+    this.drawDuration = 0.28;
     this.isAds = false;
     this.adsBlend = 0;
     this.recoilPitch = 0;
@@ -127,10 +137,39 @@ export class FpsEngine {
     this.meleeSwingTimer = 0;
     this.hitmarkerTimer = 0;
     this.hitmarkerHead = false;
+    this.hitmarkerKill = false;
     this.killfeed = [];
     this.bannerMsg = '';
     this.bannerTimer = 0;
     this.damageNumbers = [];
+    this.bobTime = 0;
+    this.prevYaw = 0;
+    this.prevPitch = 0;
+    this.swayPos = new Spring3D(210, 22);
+    this.swayRot = new Spring3D(190, 20);
+    this.recoilSpring = new Spring3D(320, 24);
+    this.recoilRotSpring = new Spring1D(260, 20);
+    this.charmPendulum = new Pendulum2D(95, 6.5);
+    this.vmScratch = {
+      shoulderL: new THREE.Vector3(),
+      shoulderR: new THREE.Vector3(),
+      targetL: new THREE.Vector3(),
+      targetR: new THREE.Vector3(),
+      poleL: new THREE.Vector3(),
+      poleR: new THREE.Vector3(),
+      handQuatL: new THREE.Quaternion(),
+      handQuatR: new THREE.Quaternion(),
+      handBaseQ: new THREE.Quaternion(),
+      handOffsetQ: new THREE.Quaternion(),
+      wPos: new THREE.Vector3(),
+      wRight: new THREE.Vector3(),
+      wUp: new THREE.Vector3(),
+      wFwd: new THREE.Vector3(),
+      tmpE: new THREE.Euler(),
+      tmpV: new THREE.Vector3(),
+      magWorld: new THREE.Vector3(),
+      boltWorld: new THREE.Vector3(),
+    };
 
     // Weapon wheel state (works seamlessly under Pointer Lock)
     this.wheelOpen = false;
@@ -190,6 +229,7 @@ export class FpsEngine {
       anisotropy: maxAniso,
       castShadows: useDynamicShadows,
       propDensity: s.propDensity || 'medium',
+      particles: s.particles !== false,
       lodBias: s.lodBias || 1.0,
     });
     this.scene.background = new THREE.Color(this.mapData.def.skyColor);
@@ -215,7 +255,8 @@ export class FpsEngine {
     }
 
     this.player = new PlayerController(this.mapData, this.camera, s);
-    this.combat = new CombatSystem(this.scene, this.mapData);
+    this.fxPool = new FxPool(this.scene, { performanceMode: s.performanceMode });
+    this.combat = new CombatSystem(this.scene, this.mapData, this.fxPool);
     this.combat.setParticleBudget(s.particles !== false, s.particleBudget ?? 64, 1.0);
     this.mode = new ModeManager(modeId, this.mapData, this.scene, {
       zombieBots,
@@ -239,6 +280,13 @@ export class FpsEngine {
       : this.mapData.teamSpawns.blue;
     const sp = playerSpawnPool[0] || [0, 0, 20];
     this.player.spawnAt(sp[0], sp[1] || 0, sp[2], 0, 0);
+    this.prevYaw = this.player.yaw;
+    this.prevPitch = this.player.pitch;
+    this.swayPos.reset();
+    this.swayRot.reset();
+    this.recoilSpring.reset();
+    this.recoilRotSpring.reset(0);
+    this.charmPendulum.reset();
     if (this.lightingRig.useShadowMap) {
       this.lightingRig.updateSunShadowFrustum(this.player.pos);
     }
@@ -287,11 +335,18 @@ export class FpsEngine {
     const perf = s.performanceMode;
     const shadowMode = s.shadows || 'off';
     const castShadows = shadowMode === 'low' || shadowMode === 'medium' || shadowMode === 'high';
+    const commonOpts = {
+      perf,
+      shadowMode,
+      castShadows,
+      graphicsPreset: s.graphicsPreset,
+      settings: s,
+      hw: this.hw,
+    };
     const totalBots = Math.max(4, Math.min(20, s.botCount || 10));
     const gunPool = ['m4a1', 'akm', 'mp5', 'scar_h', 'r700', 'p90', 'm16a4', 'r870', 'm249'];
 
     if (modeId === 'zombies') {
-      // Optional support AI bots (0 = Solo, 1-3 = Allies)
       for (let i = 0; i < zombieBots; i++) {
         const b = new BotEntity(i, {
           name: `Apoyo-${i + 1}`,
@@ -299,9 +354,7 @@ export class FpsEngine {
           isSupportBot: true,
           weaponId: gunPool[i % gunPool.length],
           difficulty: 'normal',
-          perf,
-          shadowMode,
-          castShadows,
+          ...commonOpts,
         });
         const sp = this.mapData.teamSpawns.blue[(i + 1) % this.mapData.teamSpawns.blue.length];
         b.spawnAt(sp[0] + (i - 1) * 1.6, sp[1] || 0, sp[2]);
@@ -323,9 +376,7 @@ export class FpsEngine {
           weaponId: gunPool[i % gunPool.length],
           difficulty: s.botDifficulty,
           brMode: true,
-          perf,
-          shadowMode,
-          castShadows,
+          ...commonOpts,
         });
         b.ffaEnemy = true;
         b.spawnAt(sp[0] + jitter, sp[1] || 0, sp[2] - jitter);
@@ -344,9 +395,7 @@ export class FpsEngine {
           team: `ffa_${i}`,
           weaponId: gunPool[i % gunPool.length],
           difficulty: s.botDifficulty,
-          perf,
-          shadowMode,
-          castShadows,
+          ...commonOpts,
         });
         b.ffaEnemy = true;
         b.spawnAt(sp[0] + jitter, sp[1] || 0, sp[2] - jitter);
@@ -358,21 +407,19 @@ export class FpsEngine {
 
     // Team modes: TDM, Domination, CTF, Kill Confirmed
     const half = Math.max(2, Math.floor(totalBots / 2));
-    // Blue allies (half - 1 because player is Blue)
     for (let i = 0; i < half - 1; i++) {
       const sp = this.mapData.teamSpawns.blue[(i + 1) % this.mapData.teamSpawns.blue.length];
       const b = new BotEntity(i, {
-        team: 'blue', weaponId: gunPool[i % gunPool.length], difficulty: s.botDifficulty, perf, shadowMode, castShadows,
+        team: 'blue', weaponId: gunPool[i % gunPool.length], difficulty: s.botDifficulty, ...commonOpts,
       });
       b.spawnAt(sp[0], sp[1] || 0, sp[2]);
       this.scene.add(b.mesh);
       this.bots.push(b);
     }
-    // Red enemies
     for (let i = 0; i < half; i++) {
       const sp = this.mapData.teamSpawns.red[i % this.mapData.teamSpawns.red.length];
       const b = new BotEntity(half + i, {
-        team: 'red', weaponId: gunPool[(i + 2) % gunPool.length], difficulty: s.botDifficulty, perf, shadowMode, castShadows,
+        team: 'red', weaponId: gunPool[(i + 2) % gunPool.length], difficulty: s.botDifficulty, ...commonOpts,
       });
       b.spawnAt(sp[0], sp[1] || 0, sp[2]);
       this.scene.add(b.mesh);
@@ -395,6 +442,9 @@ export class FpsEngine {
       perf: s.performanceMode,
       shadowMode,
       castShadows,
+      graphicsPreset: s.graphicsPreset,
+      settings: s,
+      hw: this.hw,
     });
     const list = this.mapData.teamSpawns.red;
     const sp = list[Math.floor(Math.random() * list.length)];
@@ -403,12 +453,62 @@ export class FpsEngine {
     this.bots.push(b);
   }
 
+  ensureFpArms() {
+    if (this.vmArms) return this.vmArms;
+    if (!assetManager.has('fp_arms')) return null;
+    const armsModel = assetManager.cloneModel('fp_arms');
+    if (!armsModel) return null;
+
+    const s = this.state.settings;
+    const hasEmbedded = assetManager.hasEmbeddedMap('fp_arms');
+    const armsMat = hasEmbedded ? null : assetManager.getFpArmsMaterial(s, this.hw);
+    armsModel.traverse((o) => {
+      if (o.isSkinnedMesh || o.isMesh) {
+        if (armsMat) o.material = armsMat;
+        o.castShadow = false;
+        o.receiveShadow = false;
+        o.frustumCulled = false;
+      }
+    });
+
+    const upperL = armsModel.getObjectByName('upperarm_L');
+    const foreL = armsModel.getObjectByName('forearm_L');
+    const handL = armsModel.getObjectByName('hand_L');
+    const upperR = armsModel.getObjectByName('upperarm_R');
+    const foreR = armsModel.getObjectByName('forearm_R');
+    const handR = armsModel.getObjectByName('hand_R');
+    if (!upperL || !foreL || !handL || !upperR || !foreR || !handR) {
+      disposeObject3D(armsModel);
+      return null;
+    }
+
+    this.vmScene.add(armsModel);
+    this.vmArms = {
+      group: armsModel,
+      upperL,
+      foreL,
+      handL,
+      upperR,
+      foreR,
+      handR,
+      l1L: foreL.position.length() || 0.27,
+      l2L: handL.position.length() || 0.25,
+      l1R: foreR.position.length() || 0.26,
+      l2R: handR.position.length() || 0.24,
+    };
+    return this.vmArms;
+  }
+
   equipSlot(idx, silent = false) {
     if (idx < 0 || idx >= this.slots.length) return;
     this.activeSlotIdx = idx;
     this.reloading = false;
+    this.inspectTimer = 0;
+    this.drawTimer = this.drawDuration;
     this.isAds = false;
+    this.adsBlend = 0;
     this.burstRemaining = 0;
+    this.charmPendulum.reset();
 
     if (this.vmGroup) {
       this.vmScene.remove(this.vmGroup);
@@ -430,7 +530,6 @@ export class FpsEngine {
     });
     this.vmGroup.add(this.vmWeaponMesh);
 
-    // Muzzle flash sprite
     const mp = this.vmWeaponMesh.userData.muzzlePoint || new THREE.Vector3(0, 0, -0.5);
     this.muzzleFlashMesh = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.065, 0),
@@ -440,12 +539,12 @@ export class FpsEngine {
     this.muzzleFlashMesh.visible = false;
     this.vmWeaponMesh.add(this.muzzleFlashMesh);
 
-    // Toggle 3D tactical flashlight SpotLight
     if (this.flashlight) {
       this.flashlight.intensity = entry.stats?.hasFlashlight ? 3.2 : 0;
     }
 
     this.vmScene.add(this.vmGroup);
+    this.ensureFpArms();
     if (!silent) audio.playUiClick();
   }
 
@@ -540,6 +639,10 @@ export class FpsEngine {
     this.perfMonitor.cancelBenchmark();
     this.setThermalOverlay(false);
     if (this.combat) this.combat.clearAll();
+    if (this.fxPool) {
+      this.fxPool.dispose();
+      this.fxPool = null;
+    }
     if (this.mode) this.mode.dispose();
     this.vmScene.environment = null;
     if (this.lightingRig) {
@@ -558,6 +661,11 @@ export class FpsEngine {
       this.vmGroup = null;
       this.vmWeaponMesh = null;
       this.muzzleFlashMesh = null;
+    }
+    if (this.vmArms) {
+      this.vmScene.remove(this.vmArms.group);
+      disposeObject3D(this.vmArms.group);
+      this.vmArms = null;
     }
     if (this.flashlight) this.flashlight.intensity = 0;
     this.bots = [];
@@ -614,7 +722,8 @@ export class FpsEngine {
 
     const killed = bot.takeDamage(finalDmg, w?.stats?.armorPen || 0.45);
     if (attackerIsPlayer) {
-      this.hitmarkerTimer = 0.16;
+      this.hitmarkerKill = Boolean(killed);
+      this.hitmarkerTimer = killed ? 0.24 : 0.16;
       this.hitmarkerHead = headshot;
       if (this.state.settings.showDamageNumbers) {
         this.damageNumbers.push({
@@ -714,8 +823,10 @@ export class FpsEngine {
     if (!w || w.slot === 'melee' || this.reloading) return;
     if (w.mag >= w.stats.magSize || w.reserve <= 0) return;
     this.reloading = true;
+    this.inspectTimer = 0;
     const speedCola = this.mode?.playerPerks?.has('speed_cola') ? 0.62 : 1.0;
-    this.reloadTimer = w.stats.reloadTime * speedCola;
+    this.reloadDuration = Math.max(0.45, w.stats.reloadTime * speedCola);
+    this.reloadTimer = this.reloadDuration;
     this.isAds = false;
     audio.playReload();
   }
@@ -724,11 +835,13 @@ export class FpsEngine {
     if (!this.player.alive || this.paused || this.wheelOpen || this.reloading || this.fireCooldown > 0) return;
     const w = this.getActiveWeapon();
     if (!w) return;
+    this.inspectTimer = 0;
 
     const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
     if (w.slot === 'melee') {
       this.fireCooldown = w.stats.swingRate || 0.4;
       this.meleeSwingTimer = 0.25;
+      this.charmPendulum.impulse((Math.random() - 0.5) * 6.5, 4.0);
       this.combat.meleeAttack({
         origin: this.camera.position,
         direction: dir,
@@ -750,16 +863,45 @@ export class FpsEngine {
     if (w.stats.burst && this.burstRemaining <= 0) {
       this.burstRemaining = w.stats.burst - 1;
     }
+    const isPistol = w.def.category === 'pistol';
     const bipodMult = w.stats.hasBipod && this.player.crouching ? 0.55 : 1.0;
-    this.recoilPitch = Math.min(0.38, this.recoilPitch + (w.stats.recoil * 0.00048) * (this.isAds ? 0.65 : 1.0) * bipodMult);
-    this.recoilKickZ = Math.min(0.11, this.recoilKickZ + 0.048 * bipodMult);
+    const adsRecoilMult = this.isAds ? 0.65 : 1.0;
+    this.recoilPitch = Math.min(0.38, this.recoilPitch + (w.stats.recoil * 0.00048) * adsRecoilMult * bipodMult);
+    this.recoilKickZ = Math.min(0.11, this.recoilKickZ + (isPistol ? 0.042 : 0.052) * bipodMult);
+
+    // 3-axis spring recoil impulse differentiated between P320/pistol and M4A1/rifle
+    const recScale = Math.max(0.55, Math.min(1.6, (w.stats.recoil || 35) / 40)) * bipodMult * (this.isAds ? 0.6 : 1.0);
+    this.recoilSpring.impulse(
+      (Math.random() - 0.5) * (isPistol ? 0.28 : 0.18) * recScale,
+      (isPistol ? 0.36 : 0.16) * recScale,
+      (isPistol ? 0.95 : 1.25) * recScale
+    );
+    this.recoilRotSpring.impulse((isPistol ? 2.4 : 1.35) * recScale);
+    this.charmPendulum.impulse((Math.random() - 0.5) * 4.5, 4.2);
+
     if (!w.stats.isSuppressed) this.muzzleFlashTimer = 0.045;
     audio.playShot(w.def.category, w.stats.isSuppressed, false);
 
-    // Compute rough world muzzle position for tracers
+    // Compute world muzzle & ejection port positions from camera + viewmodel offset
     const muzzleWorld = this.camera.position.clone()
       .addScaledVector(dir, 0.9)
       .add(new THREE.Vector3(0, -0.14, 0));
+
+    if (this.fxPool && this.vmWeaponMesh && this.vmGroup) {
+      const sc = this.vmScratch;
+      sc.wRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+      sc.wUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+      sc.wFwd.copy(dir);
+      const ep = this.vmWeaponMesh.userData.ejectionPort;
+      if (ep) {
+        sc.wPos.copy(this.vmGroup.position).add(ep);
+        sc.tmpV.copy(this.camera.position)
+          .addScaledVector(sc.wRight, sc.wPos.x)
+          .addScaledVector(sc.wUp, sc.wPos.y)
+          .addScaledVector(sc.wFwd, -sc.wPos.z);
+        this.fxPool.spawnShellCasing(sc.tmpV, sc.wRight, sc.wUp, sc.wFwd, isPistol);
+      }
+    }
 
     this.combat.fireWeapon({
       origin: this.camera.position,
@@ -832,6 +974,11 @@ export class FpsEngine {
       else if (e.code === 'Digit2') { this.equipSlot(1); if (this.wheelOpen) this.closeWeaponWheel(false); }
       else if (e.code === 'Digit3') { this.equipSlot(2); if (this.wheelOpen) this.closeWeaponWheel(false); }
       else if (e.code === 'KeyR') this.tryReload();
+      else if (e.code === 'KeyI') {
+        if (!this.reloading && !this.firing && !this.isAds && !this.wheelOpen) {
+          this.inspectTimer = this.inspectDuration;
+        }
+      }
       else if (e.code === 'KeyG' || e.code === 'KeyQ') this.throwGadget('lethal');
       else if (e.code === 'KeyF' || e.code === 'KeyV') this.throwGadget('tactical');
       else if (e.code === 'KeyE') this.tryInteractStation();
@@ -860,7 +1007,6 @@ export class FpsEngine {
       audio.unlock();
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-      // Request pointer lock cleanly (never breaks gameplay if rejected)
       if (!this.pointerLocked && this.renderer.domElement.requestPointerLock) {
         try { this.renderer.domElement.requestPointerLock(); } catch (_err) { /* ignore */ }
       }
@@ -868,6 +1014,7 @@ export class FpsEngine {
         this.firing = true;
         this.tryFire();
       } else if (e.button === 2) {
+        this.inspectTimer = 0;
         if (this.state.settings.toggleAds) this.isAds = !this.isAds;
         else this.isAds = true;
       } else if (e.button === 1) {
@@ -1135,7 +1282,14 @@ export class FpsEngine {
     this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
     this.meleeSwingTimer = Math.max(0, this.meleeSwingTimer - dt);
     this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - dt);
+    if (this.hitmarkerTimer <= 0) this.hitmarkerKill = false;
     this.bannerTimer = Math.max(0, this.bannerTimer - dt);
+    this.drawTimer = Math.max(0, this.drawTimer - dt);
+    if (this.firing || this.isAds || this.reloading) {
+      this.inspectTimer = 0;
+    } else if (this.inspectTimer > 0) {
+      this.inspectTimer = Math.max(0, this.inspectTimer - dt);
+    }
 
     // Burst or auto fire
     if (this.burstRemaining > 0 && this.fireCooldown <= 0 && !this.reloading) {
@@ -1183,12 +1337,14 @@ export class FpsEngine {
     if (this.scene.fog && this.mapData) {
       this.scene.fog.far = Math.min(this.mapData.def.fogFar, desiredFar) * this.dynFogMult;
     }
+    if (this.mapData?.dustParticles?.material?.uniforms?.uTime) {
+      this.mapData.dustParticles.material.uniforms.uTime.value += dt;
+    }
     if (this.mapData?.detailProps?.length && (this.frameCounter % 6 === 0)) {
       const lodDist = (85 / Math.max(0.5, s.lodBias || 1.0)) * this.dynFogMult;
       const lodDistSq = lodDist * lodDist;
       for (const prop of this.mapData.detailProps) {
         if (!prop.userData?.isDetailProp) continue;
-        // Keep interior soffits visible at all times (never pop out a house ceiling)
         if (prop.position.y > 3.5 && this.mapData.def.envType === 'interior') continue;
         prop.visible = prop.position.distanceToSquared(this.player.pos) <= lodDistSq;
       }
@@ -1199,10 +1355,10 @@ export class FpsEngine {
     // Thermal FLIR toggle when ADS with thermal optic
     this.setThermalOverlay(Boolean(w?.stats?.isThermal && this.adsBlend > 0.65));
 
-    // Update Viewmodel placement (hip -> ADS opticEyePoint)
+    // Update Viewmodel placement, animations, charm pendulum & FP Arms IK
     this.updateViewmodel(dt, w);
 
-    // Update Combat projectiles, fire, smoke
+    // Update Combat projectiles, fire, smoke, FxPool
     this.combat.update(dt, {
       bots: this.bots,
       player: this.player,
@@ -1214,7 +1370,7 @@ export class FpsEngine {
       },
     });
 
-    // Update Bot & Zombie AI
+    // Update Bot & Zombie AI + SkinnedMesh animations & LODs
     const botCtx = {
       mapData: this.mapData,
       player: this.player,
@@ -1233,7 +1389,8 @@ export class FpsEngine {
         }
       },
       onBotKilled: (bot, _by, _h, wName) => {
-        this.hitmarkerTimer = 0.16;
+        this.hitmarkerKill = true;
+        this.hitmarkerTimer = 0.24;
         this.hitmarkerHead = false;
         this.pushFeed(this.state.profile.name, bot.name, wName, false, 'blue');
         this.mode.onKill({ killerIsPlayer: true, victimBot: bot });
@@ -1242,17 +1399,17 @@ export class FpsEngine {
         }
       },
     };
+    const lodBias = s.lodBias || 1.0;
     for (let i = this.bots.length - 1; i >= 0; i--) {
       const b = this.bots[i];
       b.updateAI(dt, botCtx);
-      // Prune dead zombies once ragdoll finishes to avoid memory & raycast buildup across waves
+      b.updateVisuals(dt, this.player.pos, lodBias, this.frameCounter);
       if (!b.alive && b.isZombie && b.ragdollTimer <= 0) {
         this.scene.remove(b.mesh);
         disposeObject3D(b.mesh);
         this.bots.splice(i, 1);
         continue;
       }
-      // Respawn bots in respawn modes
       if (!b.alive && !b.isZombie && !botCtx.brMode && b.respawnTimer <= 0) {
         const list = b.ffaEnemy
           ? this.mapData.ffaSpawns
@@ -1346,38 +1503,225 @@ export class FpsEngine {
 
   updateViewmodel(dt, w) {
     if (!this.vmGroup || !this.vmWeaponMesh) return;
+    const sc = this.vmScratch;
     const isScoped = w?.stats?.opticType === 'scope' || w?.stats?.opticType === 'thermal';
-    this.vmWeaponMesh.visible = !(isScoped && this.adsBlend > 0.78);
+    const isHiddenForScope = Boolean(isScoped && this.adsBlend > 0.78);
+    this.vmWeaponMesh.visible = !isHiddenForScope;
+    if (this.vmArms) this.vmArms.group.visible = !isHiddenForScope;
 
-    const hipX = w?.slot === 'melee' ? 0.24 : 0.23;
-    const hipY = w?.slot === 'melee' ? -0.22 : -0.21;
-    const hipZ = w?.slot === 'secondary' ? -0.44 : -0.52;
-    const eye = this.vmWeaponMesh.userData.opticEyePoint || new THREE.Vector3(0, 0.08, 0);
+    const isPistol = w?.slot === 'secondary' || w?.def?.category === 'pistol';
+    const isMelee = w?.slot === 'melee';
+    const damp = 1 - this.adsBlend * 0.94;
+
+    // 1) Mouse-look sway & pendulum feed
+    let dYaw = this.player.yaw - this.prevYaw;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+    const dPitch = this.player.pitch - this.prevPitch;
+    this.prevYaw = this.player.yaw;
+    this.prevPitch = this.player.pitch;
+
+    this.swayPos.setTarget(
+      Math.max(-0.045, Math.min(0.045, dYaw * 0.85)) * damp,
+      Math.max(-0.035, Math.min(0.035, -dPitch * 0.75)) * damp,
+      0
+    );
+    this.swayRot.setTarget(
+      Math.max(-0.14, Math.min(0.14, -dPitch * 1.6)) * damp,
+      Math.max(-0.18, Math.min(0.18, dYaw * 2.1)) * damp,
+      Math.max(-0.16, Math.min(0.16, dYaw * 1.4 - this.player.strafeAmount * 0.04)) * damp
+    );
+    this.swayPos.update(dt);
+    this.swayRot.update(dt);
+    this.recoilSpring.update(dt);
+    this.recoilRotSpring.update(dt);
+
+    // 2) Differentiated idle breathing & figure-8 walk bob
+    this.bobTime += dt * (this.player.grounded && this.player.speed > 1.2 ? (this.player.sprinting ? 12.5 : 8.5) : 1.8);
+    const movingAmt = this.player.grounded ? Math.min(1, this.player.speed / 8.5) : 0;
+    const idleBreathY = Math.sin(this.bobTime * 0.9) * (isPistol ? 0.0022 : 0.0034) * damp;
+    const bobAmp = isPistol ? 0.008 : 0.013;
+    const bobX = Math.cos(this.bobTime * 0.5) * bobAmp * movingAmt * damp;
+    const bobY = Math.abs(Math.sin(this.bobTime)) * bobAmp * 0.85 * movingAmt * damp;
+
+    // 3) Hip, ADS, Sprint, Draw, Reload, and Inspect offsets
+    const hipX = isMelee ? 0.24 : isPistol ? 0.17 : 0.22;
+    const hipY = isMelee ? -0.22 : isPistol ? -0.18 : -0.21;
+    const hipZ = isPistol ? -0.40 : -0.50;
+    const eye = this.vmWeaponMesh.userData.opticEyePoint || sc.tmpV.set(0, 0.08, 0);
     const adsX = -eye.x;
     const adsY = -eye.y + 0.002;
-    const adsZ = -0.34;
+    const adsZ = isPistol ? -0.31 : -0.34;
 
-    const bob = this.player.speed > 1.5 && this.player.grounded && !this.isAds
-      ? Math.sin(this.player.bobPhase) * 0.012 : 0;
-    const reloadDrop = this.reloading ? -0.22 : 0;
+    const sprintT = this.player.sprinting && !this.isAds && !this.reloading && this.inspectTimer <= 0 ? 1 : 0;
+    const spX = sprintT * (isPistol ? -0.05 : -0.075);
+    const spY = sprintT * (isPistol ? -0.065 : -0.045);
+    const spZ = sprintT * (isPistol ? 0.03 : 0.04);
+    const spRx = sprintT * (isPistol ? -0.42 : -0.22);
+    const spRy = sprintT * (isPistol ? 0.24 : 0.58);
+    const spRz = sprintT * (isPistol ? -0.18 : -0.28);
+
+    const drawP = this.drawTimer / Math.max(0.01, this.drawDuration);
+    const drawDamp = 1 - this.adsBlend;
+    const drawDropY = -drawP * drawP * 0.24 * drawDamp;
+    const drawRotX = -drawP * drawP * 0.58 * drawDamp;
+
+    // Multi-phase reload pose & animated subparts (mag + bolt/slide)
+    const animParts = this.vmWeaponMesh.userData.animParts || {};
+    let relX = 0, relY = 0, relZ = 0, relRx = 0, relRy = 0, relRz = 0;
+    let reloadPhase = 0;
+    if (this.reloading) {
+      reloadPhase = Math.max(0, Math.min(1, 1 - this.reloadTimer / Math.max(0.05, this.reloadDuration)));
+      const tilt = Math.sin(Math.min(1, reloadPhase / 0.18) * Math.PI * 0.5)
+        * Math.sin(Math.min(1, (1 - reloadPhase) / 0.18) * Math.PI * 0.5);
+      relX = -0.04 * tilt;
+      relY = -0.065 * tilt;
+      relZ = 0.035 * tilt;
+      relRx = (isPistol ? 0.34 : 0.26) * tilt;
+      relRy = (isPistol ? -0.22 : -0.32) * tilt;
+      relRz = (isPistol ? -0.36 : 0.42) * tilt;
+
+      if (animParts.mag?.userData?.restPos) {
+        const rp = animParts.mag.userData.restPos;
+        let drop = 0;
+        if (reloadPhase < 0.28) drop = reloadPhase / 0.28;
+        else if (reloadPhase < 0.60) drop = 1.0;
+        else if (reloadPhase < 0.80) drop = 1.0 - (reloadPhase - 0.60) / 0.20;
+        animParts.mag.position.set(rp.x, rp.y - drop * (isPistol ? 0.22 : 0.26), rp.z + drop * (isPistol ? 0.06 : 0.02));
+      }
+      if (reloadPhase >= 0.80) {
+        const rack = Math.sin(((reloadPhase - 0.80) / 0.20) * Math.PI);
+        if (animParts.bolt?.userData?.restPos) {
+          const bp = animParts.bolt.userData.restPos;
+          animParts.bolt.position.set(bp.x, bp.y, bp.z + rack * 0.075);
+        }
+        if (animParts.slide?.userData?.restPos) {
+          const sp = animParts.slide.userData.restPos;
+          animParts.slide.position.set(sp.x, sp.y, sp.z + rack * 0.042);
+        }
+      }
+    } else {
+      if (animParts.mag?.userData?.restPos) {
+        animParts.mag.position.copy(animParts.mag.userData.restPos);
+      }
+      if (animParts.bolt?.userData?.restPos) {
+        const bp = animParts.bolt.userData.restPos;
+        animParts.bolt.position.set(bp.x, bp.y, bp.z + this.recoilKickZ * 0.45);
+      }
+      if (animParts.slide?.userData?.restPos) {
+        const sp = animParts.slide.userData.restPos;
+        animParts.slide.position.set(sp.x, sp.y, sp.z + this.recoilKickZ * 0.78);
+      }
+    }
+
+    // Weapon Inspection choreography (KeyI)
+    let insX = 0, insY = 0, insZ = 0, insRx = 0, insRy = 0, insRz = 0;
+    if (this.inspectTimer > 0) {
+      const p = 1 - this.inspectTimer / Math.max(0.1, this.inspectDuration);
+      const env = Math.sin(Math.min(1, p * 5) * Math.PI * 0.5) * Math.sin(Math.min(1, (1 - p) * 5) * Math.PI * 0.5);
+      if (p < 0.52) {
+        const sub = Math.sin((p / 0.52) * Math.PI);
+        insX = -0.11 * env;
+        insY = 0.075 * env;
+        insZ = 0.08 * env;
+        insRx = 0.14 * env;
+        insRy = 1.05 * sub * env;
+        insRz = -0.45 * env;
+      } else {
+        const sub = Math.sin(((p - 0.52) / 0.48) * Math.PI);
+        insX = -0.09 * env;
+        insY = 0.065 * env;
+        insZ = 0.09 * env;
+        insRx = -0.16 * sub * env;
+        insRy = -0.78 * sub * env;
+        insRz = 0.52 * env;
+      }
+    }
+
     const swingRot = this.meleeSwingTimer > 0 ? Math.sin(this.meleeSwingTimer * 18) * 1.15 : 0;
+    const landDip = -this.player.landingImpact * 0.042 * damp;
 
-    const px = hipX + (adsX - hipX) * this.adsBlend;
-    const py = hipY + (adsY - hipY) * this.adsBlend + bob + reloadDrop;
-    const pz = hipZ + (adsZ - hipZ) * this.adsBlend + this.recoilKickZ;
+    const px = hipX + (adsX - hipX) * this.adsBlend + bobX + this.swayPos.x + this.recoilSpring.x + spX + relX + insX;
+    const py = hipY + (adsY - hipY) * this.adsBlend + bobY + idleBreathY + this.swayPos.y + this.recoilSpring.y + spY + relY + insY + drawDropY + landDip;
+    const pz = hipZ + (adsZ - hipZ) * this.adsBlend + this.recoilKickZ + this.recoilSpring.z * 0.08 + spZ + relZ + insZ;
+
     this.vmGroup.position.set(px, py, pz);
     this.vmGroup.rotation.set(
-      this.recoilPitch * 0.7 + (this.reloading ? -0.45 : 0) - swingRot * 0.6,
-      swingRot * 0.85,
-      this.player.sliding ? 0.22 : 0
+      this.recoilPitch * 0.45 + this.recoilRotSpring.value * 0.12 + this.swayRot.x + spRx + relRx + insRx + drawRotX - swingRot * 0.6,
+      this.swayRot.y + spRy + relRy + insRy + swingRot * 0.85,
+      this.swayRot.z + spRz + relRz + insRz + (this.player.sliding ? 0.18 : 0) - this.player.strafeAmount * 0.03 * damp
     );
 
     if (this.muzzleFlashMesh) {
-      this.muzzleFlashMesh.visible = this.muzzleFlashTimer > 0;
+      this.muzzleFlashMesh.visible = this.muzzleFlashTimer > 0 && !isHiddenForScope;
       this.muzzleFlashMesh.rotation.z += dt * 40;
     }
-    const slide = this.vmWeaponMesh.userData.animParts?.slide;
-    if (slide) slide.position.z = -0.005 + this.recoilKickZ * 0.7;
+
+    // Charm Pendulum physics
+    if (animParts.charm) {
+      this.charmPendulum.impulse(dYaw * 24 - this.player.strafeAmount * 0.25, -dPitch * 20);
+      this.charmPendulum.update(dt);
+      animParts.charm.rotation.set(this.charmPendulum.ax, 0, this.charmPendulum.az);
+    }
+
+    // 4) First-person arms 2-bone analytical IK following weapon grip sockets / reload parts
+    if (this.vmArms && !isHiddenForScope) {
+      this.vmGroup.updateMatrixWorld(true);
+      this.vmArms.group.updateMatrixWorld(true);
+
+      const gripR = this.vmWeaponMesh.userData.gripRight || sc.tmpV.set(0, -0.06, 0.09);
+      const gripL = this.vmWeaponMesh.userData.gripLeft || sc.tmpV.set(-0.02, -0.03, -0.24);
+
+      sc.targetR.copy(gripR);
+      this.vmWeaponMesh.localToWorld(sc.targetR);
+
+      if (this.reloading && reloadPhase < 0.80 && animParts.mag) {
+        animParts.mag.getWorldPosition(sc.targetL);
+        sc.targetL.y -= 0.04;
+      } else if (this.reloading && reloadPhase >= 0.80 && (animParts.bolt || animParts.slide)) {
+        (animParts.bolt || animParts.slide).getWorldPosition(sc.targetL);
+      } else if (this.inspectTimer > 0) {
+        sc.targetL.copy(gripL).add(sc.tmpV.set(-0.015, -0.035, 0.05));
+        this.vmWeaponMesh.localToWorld(sc.targetL);
+      } else {
+        sc.targetL.copy(gripL);
+        this.vmWeaponMesh.localToWorld(sc.targetL);
+      }
+
+      this.vmArms.upperR.getWorldPosition(sc.shoulderR);
+      this.vmArms.upperL.getWorldPosition(sc.shoulderL);
+
+      sc.poleR.set(0.38, -0.64, -0.14);
+      sc.poleL.set(-0.38, -0.64, -0.18);
+
+      this.vmGroup.getWorldQuaternion(sc.handBaseQ);
+      // Right hand: knuckles outer +X, thumb top +Y, fingers wrapping pistol grip
+      sc.tmpE.set(0.22, 0, -1.48, 'XYZ');
+      sc.handOffsetQ.setFromEuler(sc.tmpE);
+      sc.handQuatR.copy(sc.handBaseQ).multiply(sc.handOffsetQ);
+
+      // Left hand: side-wrap for pistol/vertical grip, supinated C-clamp for handguard/angled grip
+      const underId = w?.config?.attachments?.underbarrel || 'none';
+      const verticalSupport = isPistol || underId === 'vertical_grip' || underId === 'merc_grip';
+      if (verticalSupport) {
+        sc.tmpE.set(0.15, 0.08, 1.48, 'XYZ');
+      } else {
+        sc.tmpE.set(0.10, 0.14, 1.95, 'XYZ');
+      }
+      sc.handOffsetQ.setFromEuler(sc.tmpE);
+      sc.handQuatL.copy(sc.handBaseQ).multiply(sc.handOffsetQ);
+
+      solveTwoBoneIK(
+        this.vmArms.upperR, this.vmArms.foreR, this.vmArms.handR,
+        sc.shoulderR, sc.targetR, sc.poleR, sc.handQuatR,
+        this.vmArms.l1R, this.vmArms.l2R
+      );
+      solveTwoBoneIK(
+        this.vmArms.upperL, this.vmArms.foreL, this.vmArms.handL,
+        sc.shoulderL, sc.targetL, sc.poleL, sc.handQuatL,
+        this.vmArms.l1L, this.vmArms.l2L
+      );
+    }
   }
 
   findBotTarget(bot) {
@@ -1417,6 +1761,7 @@ export class FpsEngine {
   }
 
   botShoot(bot, target) {
+    bot.triggerShootFx();
     const start = bot.pos.clone().add(new THREE.Vector3(0, 1.38, 0));
     const end = target.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.9, 1.25 + (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.9));
     this.combat.spawnTracer(start, end, bot.team === 'blue' ? '#38bdf8' : '#fca5a5', 0.08);
@@ -1621,6 +1966,8 @@ export class FpsEngine {
       } : null,
       hitmarker: this.hitmarkerTimer > 0,
       hitmarkerHead: this.hitmarkerHead,
+      hitmarkerKill: this.hitmarkerKill,
+      inspecting: this.inspectTimer > 0,
       flashIntensity: this.player.flashIntensity,
       damageFlash: this.player.damageFlash,
       damageDir: this.player.damageDir,
@@ -1649,6 +1996,120 @@ export class FpsEngine {
       adsBlend: this.adsBlend,
       slots: this.slots.map((sl) => ({ name: sl.def.name, slot: sl.slot, mag: sl.mag, reserve: sl.reserve })),
     });
+  }
+
+  getDebugSnapshot() {
+    const w = this.getActiveWeapon();
+    const eye = this.vmWeaponMesh?.userData?.opticEyePoint || null;
+    const adsAlignErr = { x: 0, y: 0 };
+    if (eye && this.vmGroup) {
+      this.vmGroup.updateMatrixWorld(true);
+      const wp = new THREE.Vector3().copy(eye);
+      this.vmWeaponMesh.localToWorld(wp);
+      adsAlignErr.x = +wp.x.toFixed(4);
+      adsAlignErr.y = +(wp.y - 0.002).toFixed(4);
+    }
+
+    let alive = 0;
+    let skinnedGlbCount = 0;
+    let activeMixers = 0;
+    let thermalHighlightedMeshes = 0;
+    let sampleAnimTime = null;
+    const lodCounts = { 0: 0, 1: 0, 2: 0 };
+
+    for (const b of this.bots) {
+      if (b.alive) alive += 1;
+      if (b.rig?.isSkinnedGlb) {
+        skinnedGlbCount += 1;
+        lodCounts[b.rig.currentLod] = (lodCounts[b.rig.currentLod] || 0) + 1;
+      }
+      if (b.rig?.mixer) {
+        activeMixers += 1;
+        if (b.alive && !b.isZombie && sampleAnimTime === null) {
+          const act = b.rig.actions?.[b.rig.activeLoco] || b.rig.actions?.idle;
+          if (act) sampleAnimTime = +act.time.toFixed(4);
+        }
+      }
+      if (b.rig?.thermalMats) {
+        for (const e of b.rig.thermalMats) {
+          if (e.mesh.material === this.thermalBotMat) thermalHighlightedMeshes += 1;
+        }
+      }
+    }
+
+    return {
+      activeWeaponId: w?.id || null,
+      isModularGlb: Boolean(this.vmWeaponMesh?.userData?.isModularGlb),
+      hasFpArms: Boolean(this.vmArms),
+      vmVisible: Boolean(this.vmWeaponMesh?.visible),
+      armsVisible: Boolean(this.vmArms?.group?.visible),
+      adsBlend: +this.adsBlend.toFixed(4),
+      adsAlignErr,
+      reloading: this.reloading,
+      reloadTimer: +this.reloadTimer.toFixed(4),
+      drawTimer: +this.drawTimer.toFixed(4),
+      inspectTimer: +this.inspectTimer.toFixed(4),
+      thermalActive: this.thermalActive,
+      fxActive: this.fxPool?.getActiveCounts() || null,
+      mapId: this.mapData?.id || null,
+      hasDustParticles: Boolean(this.mapData?.dustParticles),
+      bots: {
+        total: this.bots.length,
+        alive,
+        skinnedGlbCount,
+        activeMixers,
+        lodCounts,
+        thermalHighlightedMeshes,
+        sampleAnimTime,
+      },
+    };
+  }
+
+  setDebugPose({ x, y, z, yaw, pitch, faceEnemy = false, placeEnemyAhead = null, spawnExplosionAhead = false } = {}) {
+    if (!this.player) return null;
+    if (typeof x === 'number') this.player.pos.x = x;
+    if (typeof y === 'number') this.player.pos.y = y;
+    if (typeof z === 'number') this.player.pos.z = z;
+    if (typeof yaw === 'number') this.player.yaw = yaw;
+    if (typeof pitch === 'number') this.player.pitch = pitch;
+
+    if (placeEnemyAhead && Number.isFinite(placeEnemyAhead.dist)) {
+      const enemy = this.bots.find((b) => b.alive && !b.isZombie && b.team !== 'blue');
+      if (enemy) {
+        const fwdX = -Math.sin(this.player.yaw);
+        const fwdZ = -Math.cos(this.player.yaw);
+        const ex = this.player.pos.x + fwdX * placeEnemyAhead.dist;
+        const ez = this.player.pos.z + fwdZ * placeEnemyAhead.dist;
+        enemy.yaw = this.player.yaw + Math.PI;
+        enemy.spawnAt(ex, placeEnemyAhead.y ?? this.player.pos.y, ez);
+        enemy.currentSpeed = 3.2;
+      }
+    }
+
+    if (faceEnemy) {
+      const enemy = this.bots
+        .filter((b) => b.alive && !b.isZombie && b.team !== 'blue')
+        .sort((a, b) => a.pos.distanceToSquared(this.player.pos) - b.pos.distanceToSquared(this.player.pos))[0];
+      if (enemy) {
+        const dx = enemy.pos.x - this.player.pos.x;
+        const dz = enemy.pos.z - this.player.pos.z;
+        this.player.yaw = Math.atan2(-dx, -dz);
+        const dist = Math.hypot(dx, dz) || 1;
+        this.player.pitch = Math.atan2((enemy.pos.y + 1.2) - (this.player.pos.y + this.player.eyeHeight), dist);
+      }
+    }
+
+    if (spawnExplosionAhead && this.combat) {
+      const fwdX = -Math.sin(this.player.yaw);
+      const fwdZ = -Math.cos(this.player.yaw);
+      const exPos = new THREE.Vector3(this.player.pos.x + fwdX * 10, this.player.pos.y + 0.3, this.player.pos.z + fwdZ * 10);
+      this.combat.spawnExplosionFx(exPos, 5.5, '#f97316');
+    }
+
+    this.prevYaw = this.player.yaw;
+    this.prevPitch = this.player.pitch;
+    this.player.update(0.016, this.getActiveWeapon()?.stats?.mobility || 80, this.isAds, true);
+    return this.getDebugSnapshot();
   }
 
   dispose() {

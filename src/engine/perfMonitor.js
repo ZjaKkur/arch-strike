@@ -72,6 +72,7 @@ export function estimateSceneVram({ renderer, scene, vmScene, composer = null, m
         addTextureBytes(m.aoMap, seenTex, texAcc);
         addTextureBytes(m.envMap, seenTex, texAcc);
         addTextureBytes(m.alphaMap, seenTex, texAcc);
+        addTextureBytes(m.bumpMap, seenTex, texAcc);
       }
     });
   };

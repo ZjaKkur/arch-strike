@@ -11,9 +11,10 @@ function isEnemyTarget(bot, ownerTeam = 'blue') {
 }
 
 export class CombatSystem {
-  constructor(scene, mapData) {
+  constructor(scene, mapData, fxPool = null) {
     this.scene = scene;
     this.mapData = mapData;
+    this.fxPool = fxPool;
     this.tracers = [];
     this.impacts = [];
     this.projectiles = [];
@@ -24,10 +25,20 @@ export class CombatSystem {
     this.particleMult = 1.0;
   }
 
+  setFxPool(pool) {
+    this.fxPool = pool;
+    if (this.fxPool) {
+      this.fxPool.setBudget(this.particlesEnabled, this.particleBudget, this.particleMult);
+    }
+  }
+
   setParticleBudget(enabled, budget = 64, mult = 1.0) {
     this.particlesEnabled = Boolean(enabled);
     this.particleBudget = Math.max(0, Math.round(Number(budget) || 0));
     this.particleMult = Math.max(0.25, Math.min(1.0, Number(mult) || 1.0));
+    if (this.fxPool) {
+      this.fxPool.setBudget(this.particlesEnabled, this.particleBudget, this.particleMult);
+    }
   }
 
   enforceParticleBudget(preferDropImpact = true) {
@@ -81,6 +92,10 @@ export class CombatSystem {
   }
 
   spawnTracer(from, to, color = '#fde68a', dur = 0.08) {
+    if (this.fxPool) {
+      this.fxPool.spawnTracer(from, to, color, dur);
+      return;
+    }
     const dist = from.distanceTo(to);
     if (dist < 0.5) return;
     this.enforceParticleBudget(true);
@@ -95,6 +110,14 @@ export class CombatSystem {
   }
 
   spawnImpact(pos, color = '#fbbf24', size = 0.16) {
+    if (this.fxPool) {
+      if (color === '#ef4444' || color === '#facc15') {
+        this.fxPool.spawnEnemyHitFlash(pos, color === '#facc15');
+      } else {
+        this.fxPool.spawnWallSparks(pos, 5, color);
+      }
+      return;
+    }
     const effBudget = this.particlesEnabled ? Math.round(this.particleBudget * this.particleMult) : 0;
     if (effBudget === 0) return;
     this.enforceParticleBudget(true);
@@ -267,6 +290,11 @@ export class CombatSystem {
   }
 
   spawnExplosionFx(pos, radius, color = '#f97316') {
+    if (this.fxPool) {
+      this.fxPool.spawnExplosion(pos, radius, color);
+      audio.playExplosion();
+      return;
+    }
     const mesh = new THREE.Mesh(
       new THREE.SphereGeometry(radius * 0.65, 12, 10),
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.82 })
@@ -278,7 +306,10 @@ export class CombatSystem {
   }
 
   update(dt, { bots, player, onHitBot, onPlayerDamage }) {
-    // Update tracers
+    if (this.fxPool) {
+      this.fxPool.update(dt);
+    }
+    // Update tracers (fallback path)
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];
       t.life -= dt;
@@ -478,6 +509,7 @@ export class CombatSystem {
   }
 
   clearAll() {
+    if (this.fxPool) this.fxPool.clear();
     for (const list of [this.tracers, this.impacts, this.projectiles, this.fireZones, this.smokeZones]) {
       for (const it of list) {
         if (it.mesh) {

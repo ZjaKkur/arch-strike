@@ -13,6 +13,8 @@ import { renderHud, renderScoreboard, renderWeaponWheel } from './ui/hudUI.js';
 import { renderSettings } from './ui/settingsUI.js';
 import { audio } from './audio/audioEngine.js';
 import { escapeHtml } from './utils/dispose3d.js';
+import { assetManager } from './assets/assetManager.js';
+import { invalidateWeaponThumbnail } from './weapons/weaponThumbnailer.js';
 
 let currentView = 'lobby';
 let activeGunsmithWeaponId = 'm4a1';
@@ -315,7 +317,10 @@ function applyArchQueryParams() {
   return { quickPlay: params.get('quickplay') === '1' || autoBench, autoBench };
 }
 
-function boot() {
+let preloadDone = false;
+let preloadPromise = null;
+
+async function boot() {
   loadState();
   const { quickPlay, autoBench } = applyArchQueryParams();
   document.body.classList.toggle('perf-no-blur', !getState().settings.blurUI);
@@ -327,9 +332,28 @@ function boot() {
     };
   });
 
+  preloadPromise = assetManager.preloadVerticalSlice().then((ok) => {
+    preloadDone = true;
+    if (ok) {
+      invalidateWeaponThumbnail('m4a1');
+      invalidateWeaponThumbnail('p320');
+      const actions = buildActions();
+      if (currentView === 'gunsmith' && armoryScene) {
+        renderGunsmith(document.getElementById('gunsmith-ui'), armoryScene, activeGunsmithWeaponId, actions);
+      } else if (currentView === 'lobby') {
+        renderLobby(document.getElementById('view-lobby'), actions);
+      } else if (currentView === 'armory') {
+        renderArmory(document.getElementById('view-armory'), actions);
+      }
+    }
+    return ok;
+  });
+
   if (autoBench) {
+    await preloadPromise;
     triggerBenchmarkFlow({ restart: true, label: 'query-bench' });
   } else if (quickPlay) {
+    await preloadPromise;
     startMatch();
   } else {
     showView('lobby');
@@ -342,7 +366,11 @@ window.__ARCH_STRIKE__ = {
   getHudData: () => lastHudData,
   getState,
   getHardwareInfo: () => probeHardware(),
+  getAssetStats: () => ({ ...assetManager.getStats(), ready: preloadDone }),
+  whenReady: () => preloadPromise || Promise.resolve(true),
   getPerfStats: () => (fpsEngine ? fpsEngine.getPerfStats() : null),
+  getEngineDebug: () => (fpsEngine ? fpsEngine.getDebugSnapshot() : null),
+  setDebugPose: (opts) => (fpsEngine ? fpsEngine.setDebugPose(opts) : null),
   getLastBenchmark: () => lastBenchmarkReport,
   runBenchmark: (opts) => triggerBenchmarkFlow(opts),
   showView,

@@ -1,10 +1,11 @@
-// Utilidades seguras para liberar geometrías y materiales Three.js sin destruir recursos/texturas cacheados
+// Utilidades seguras para liberar geometrías, materiales y esqueletos Three.js sin destruir recursos/texturas cacheados
 export function isSharedResource(res) {
   return Boolean(res?.userData?.sharedAsset);
 }
 
 export function disposeObject3D(root) {
   if (!root) return;
+  const disposedSkeletons = new Set();
   root.traverse((obj) => {
     if (isSharedResource(obj)) return;
     if (obj.geometry && !isSharedResource(obj.geometry)) {
@@ -18,6 +19,16 @@ export function disposeObject3D(root) {
       } else if (!isSharedResource(obj.material) && typeof obj.material.dispose === 'function') {
         obj.material.dispose();
       }
+    }
+    if (
+      obj.isSkinnedMesh &&
+      obj.skeleton &&
+      !isSharedResource(obj.skeleton) &&
+      !disposedSkeletons.has(obj.skeleton) &&
+      typeof obj.skeleton.dispose === 'function'
+    ) {
+      disposedSkeletons.add(obj.skeleton);
+      obj.skeleton.dispose();
     }
   });
 }

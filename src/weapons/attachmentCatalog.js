@@ -86,7 +86,7 @@ export const CAMO_CATALOG = [
 ];
 
 export const FINISH_CATALOG = [
-  { id: 'matte', name: 'Mate', roughness: 0.85, metalness: 0.12 },
+  { id: 'matte', name: 'Mate', roughness: 0.62, metalness: 0.26 },
   { id: 'metallic', name: 'Metálico', roughness: 0.34, metalness: 0.82 },
   { id: 'anodized', name: 'Anodizado', roughness: 0.25, metalness: 0.72 },
   { id: 'carbon', name: 'Carbono', roughness: 0.45, metalness: 0.35 },

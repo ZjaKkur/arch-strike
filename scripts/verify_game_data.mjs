@@ -1,9 +1,18 @@
-// Verificación matemática y de catálogos de Arch Strike Version 1 (Node ESM)
+// Verificación matemática, de hardwareProbe y de assets GLB/manifiesto de Arch Strike 2.0 (Node ESM)
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { WEAPON_CATALOG, MELEE_CATALOG, EQUIPMENT_CATALOG, KILLSTREAK_CATALOG } from '../src/weapons/weaponCatalog.js';
 import { ATTACHMENT_SLOTS, ATTACHMENTS, CAMO_CATALOG, FINISH_CATALOG, computeWeaponStats, createDefaultCustomConfig } from '../src/weapons/attachmentCatalog.js';
 import { MAP_CATALOG } from '../src/maps/mapCatalog.js';
 import { buildMap } from '../src/maps/mapBuilder.js';
+import { classifyHardwareCapabilities } from '../src/engine/hardwareProbe.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
 
 // 1) All 33 reference Combat Arena weapons + extras
 const REF_33 = [
@@ -58,7 +67,50 @@ for (const w of WEAPON_CATALOG) {
   );
 }
 
-// 3) All 6 maps build, spawns not inside walls, waypoints connected
+// 3) Unit tests for classifyHardwareCapabilities (WebKit2GTK Linux Apple GPU masking fix)
+{
+  const t420Webkit = classifyHardwareCapabilities({
+    webglVersion: 2,
+    maxTextureSize: 8192,
+    maxVertexUniformVectors: 1024,
+    unmaskedRenderer: 'Apple GPU',
+    navStr: 'Linux x86_64 Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15',
+  });
+  assert.equal(t420Webkit.isLinux, true);
+  assert.equal(t420Webkit.isWebKitMaskedGpu, true);
+  assert.equal(t420Webkit.recommendedPreset, 'performance', 'WebKit2GTK Linux con "Apple GPU" debe recomendar performance');
+
+  const realMac = classifyHardwareCapabilities({
+    webglVersion: 2,
+    maxTextureSize: 16384,
+    unmaskedRenderer: 'Apple GPU',
+    navStr: 'MacIntel Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15',
+  });
+  assert.equal(realMac.isWebKitMaskedGpu, false, 'macOS real no debe marcarse como GPU enmascarada Linux');
+  assert.equal(realMac.recommendedPreset, 'balanced');
+
+  const p50 = classifyHardwareCapabilities({
+    webglVersion: 2,
+    maxTextureSize: 16384,
+    unmaskedRenderer: 'ANGLE (NVIDIA, NVIDIA Quadro M2000M Direct3D11 vs_5_0 ps_5_0)',
+    navStr: 'Win32 Windows NT 10.0',
+  });
+  assert.equal(p50.isDiscreteGpu, true);
+  assert.equal(p50.recommendedPreset, 'high');
+
+  const t420Native = classifyHardwareCapabilities({
+    webglVersion: 2,
+    maxTextureSize: 8192,
+    unmaskedRenderer: 'Mesa Intel(R) HD Graphics 3000 (SNB GT2)',
+    navStr: 'Linux x86_64',
+  });
+  assert.equal(t420Native.isLegacyGpu, true);
+  assert.equal(t420Native.recommendedPreset, 'performance');
+
+  console.log('HW PROBE OK: WebKit2GTK Linux masked Apple GPU -> performance, macOS -> balanced, P50 Quadro -> high, T420 HD3000 -> performance');
+}
+
+// 4) All 6 maps build, spawns not inside walls, waypoints connected
 function pointInsideWall(mapData, x, y, z) {
   for (const c of mapData.colliders) {
     if (y + 1.5 <= c.minY + 0.1 || y >= c.maxY - 0.1) continue;
@@ -75,6 +127,12 @@ for (const mp of MAP_CATALOG) {
   assert.equal(built.dominationZones.length, 3, `${mp.id} debe tener 3 zonas Dominación`);
   assert.ok(built.lootSpots.length >= 8, `${mp.id} debe tener >= 8 lootSpots`);
   assert.ok(built.zombieStations.mysteryBox && built.zombieStations.packAPunch && built.zombieStations.perks.length === 4, `${mp.id} estaciones zombies incompletas`);
+
+  if (mp.id === 'dust_arena') {
+    assert.equal(built.colliders.length, 33, 'Dust Arena debe conservar exactamente 33 colisionadores');
+    assert.equal(built.ramps.length, 4, 'Dust Arena debe conservar exactamente 4 rampas');
+    assert.equal(built.waypoints.length, 22, 'Dust Arena debe conservar exactamente 22 waypoints');
+  }
 
   for (const team of ['blue', 'red']) {
     for (const sp of built.teamSpawns[team]) {
@@ -94,7 +152,6 @@ for (const mp of MAP_CATALOG) {
   for (const st of [built.zombieStations.mysteryBox, built.zombieStations.packAPunch, built.zombieStations.ammoCrate, ...built.zombieStations.perks]) {
     assert.ok(!pointInsideWall(built, st.x, st.y || 0, st.z), `Estación Zombie ${st.label} dentro de muro en ${mp.id}: ${st.x},${st.y},${st.z}`);
   }
-  // Check waypoint connectivity BFS
   const visited = new Set([0]);
   const q = [0];
   while (q.length) {
@@ -103,7 +160,78 @@ for (const mp of MAP_CATALOG) {
       if (!visited.has(ni)) { visited.add(ni); q.push(ni); }
     }
   }
+  assert.equal(visited.size, built.waypoints.length, `Waypoints desconectados en ${mp.id}`);
   console.log(`MAP OK ${mp.id}: colliders=${built.colliders.length} ramps=${built.ramps.length} waypoints=${built.waypoints.length} connected=${visited.size}/${built.waypoints.length}`);
 }
 
+// 5) Validate ASSETS_MANIFEST.json and parse every GLB via GLTFLoader.parseAsync
+const manifestPath = path.join(REPO_ROOT, 'assets', 'ASSETS_MANIFEST.json');
+assert.ok(fs.existsSync(manifestPath), 'Falta assets/ASSETS_MANIFEST.json');
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+assert.ok(Array.isArray(manifest.assets) && manifest.assets.length >= 25, 'Manifiesto de assets incompleto');
+assert.ok(manifest.totalSizeMB <= 8.0, `Peso total GLB supera 8 MB: ${manifest.totalSizeMB} MB`);
+
+const gltfLoader = new GLTFLoader();
+let totalDiskBytes = 0;
+let propsDiskBytes = 0;
+
+for (const entry of manifest.assets) {
+  const fullPath = path.join(REPO_ROOT, 'public', entry.path);
+  assert.ok(fs.existsSync(fullPath), `Falta GLB en disco: ${fullPath}`);
+  const buf = fs.readFileSync(fullPath);
+  totalDiskBytes += buf.byteLength;
+  if (entry.category === 'prop_dust_arena') propsDiskBytes += buf.byteLength;
+
+  const sizeKB = buf.byteLength / 1024;
+  if (entry.budgetMaxKB) {
+    assert.ok(sizeKB <= entry.budgetMaxKB, `${entry.id} excede tamaño: ${sizeKB.toFixed(1)}KB > ${entry.budgetMaxKB}KB`);
+  }
+
+  const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  const gltf = await gltfLoader.parseAsync(ab, '');
+  let boneCount = 0;
+  let totalTris = 0;
+  const skinnedLodTris = {};
+  gltf.scene.traverse((o) => {
+    if (o.isBone) boneCount += 1;
+    if (o.isMesh && o.geometry) {
+      const t = Math.round(o.geometry.index ? o.geometry.index.count / 3 : (o.geometry.attributes.position?.count || 0) / 3);
+      totalTris += t;
+      if (o.isSkinnedMesh && o.name.startsWith('Soldier_LOD')) {
+        skinnedLodTris[o.name] = t;
+      }
+    }
+  });
+
+  if (entry.id === 'soldier_base') {
+    assert.ok(boneCount >= 22 && boneCount <= 32, `soldier_base huesos fuera de 22..32: ${boneCount}`);
+    const clipNames = new Set((gltf.animations || []).map((a) => a.name));
+    for (const req of ['idle', 'walk', 'run', 'aim_fire', 'hit', 'death']) {
+      assert.ok(clipNames.has(req), `soldier_base carece del clip ${req}`);
+    }
+    assert.ok((skinnedLodTris.Soldier_LOD0 || 0) <= 4500 && skinnedLodTris.Soldier_LOD0 > 0, `LOD0 inválido: ${skinnedLodTris.Soldier_LOD0}`);
+    assert.ok((skinnedLodTris.Soldier_LOD1 || 0) <= 1800 && skinnedLodTris.Soldier_LOD1 > 0, `LOD1 inválido: ${skinnedLodTris.Soldier_LOD1}`);
+    assert.ok((skinnedLodTris.Soldier_LOD2 || 0) <= 800 && skinnedLodTris.Soldier_LOD2 > 0, `LOD2 inválido: ${skinnedLodTris.Soldier_LOD2}`);
+    assert.ok(gltf.scene.getObjectByName('weapon_socket_R'), 'soldier_base sin weapon_socket_R');
+    console.log(`GLB VALID soldier_base: bones=${boneCount} clips=${clipNames.size} LODs=${JSON.stringify(skinnedLodTris)} size=${sizeKB.toFixed(1)}KB`);
+  } else if (entry.id === 'fp_arms') {
+    assert.ok(boneCount >= 20 && boneCount <= 26, `fp_arms huesos fuera de 20..26: ${boneCount}`);
+    assert.ok(totalTris <= 2800 && totalTris > 0, `fp_arms tris fuera de presupuesto: ${totalTris}`);
+    for (const bn of ['upperarm_L', 'forearm_L', 'hand_L', 'upperarm_R', 'forearm_R', 'hand_R']) {
+      assert.ok(gltf.scene.getObjectByName(bn), `fp_arms sin hueso ${bn}`);
+    }
+  } else if (entry.id === 'weapon_m4a1' || entry.id === 'weapon_p320') {
+    assert.ok(totalTris <= entry.budgetMaxTris, `${entry.id} tris=${totalTris} > ${entry.budgetMaxTris}`);
+    for (const sock of ['socket_optic', 'socket_muzzle', 'socket_underbarrel', 'socket_laser', 'socket_mag', 'socket_stock', 'socket_charm', 'grip_left', 'grip_right', 'eye_point', 'muzzle_point', 'eject_point']) {
+      assert.ok(gltf.scene.getObjectByName(sock), `${entry.id} sin socket ${sock}`);
+    }
+  } else if (entry.budgetMaxTris) {
+    assert.ok(totalTris <= entry.budgetMaxTris, `${entry.id} tris=${totalTris} > ${entry.budgetMaxTris}`);
+  }
+}
+
+assert.ok(propsDiskBytes / (1024 * 1024) <= 3.5, `Props Dust Arena exceden 3.5 MB: ${(propsDiskBytes / 1048576).toFixed(2)} MB`);
+assert.ok(totalDiskBytes / (1024 * 1024) <= 8.0, `Assets totales exceden 8 MB: ${(totalDiskBytes / 1048576).toFixed(2)} MB`);
+
+console.log(`GLB MANIFEST OK: ${manifest.assets.length} files parsed, total=${(totalDiskBytes / 1024).toFixed(1)}KB (${(totalDiskBytes / 1048576).toFixed(3)}MB), dustProps=${(propsDiskBytes / 1024).toFixed(1)}KB`);
 console.log(`OK VERIFY_GAME_DATA: ${WEAPON_CATALOG.length} firearms (all 33 ref present), ${MELEE_CATALOG.length} melee, ${EQUIPMENT_CATALOG.length} equipment, ${KILLSTREAK_CATALOG.length} streaks, ${MAP_CATALOG.length} maps.`);
