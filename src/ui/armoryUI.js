@@ -141,7 +141,7 @@ export function renderArmory(container, actions) {
         </div>
 
         <div class="slot-box ${activeSlot === 'tactical' ? 'active' : ''}" data-slot="tactical" style="min-height:60px;">
-          <div class="slot-box-kicker">TÁCTICO (Tecla F)</div>
+          <div class="slot-box-kicker">TÁCTICO (Tecla L)</div>
           <div class="slot-box-name" style="font-size:15px;">${tDef.name}</div>
         </div>
 

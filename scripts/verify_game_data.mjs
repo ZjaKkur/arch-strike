@@ -130,10 +130,10 @@ for (const mp of MAP_CATALOG) {
 
   const EXACT_INVARIANTS = {
     dust_arena: [33, 4, 22],
-    nuketown_2099: [34, 2, 15],
+    nuketown_2099: [46, 2, 15],
     shipment_yard: [25, 0, 16],
-    rust_foundry: [23, 2, 13],
-    mirage_kasbah: [21, 5, 17],
+    rust_foundry: [25, 2, 13],
+    mirage_kasbah: [33, 5, 17],
     blackout_island: [38, 6, 21],
   };
   if (EXACT_INVARIANTS[mp.id]) {
@@ -142,8 +142,37 @@ for (const mp of MAP_CATALOG) {
     assert.equal(built.ramps.length, expR, `${mp.id} debe conservar exactamente ${expR} rampas`);
     assert.equal(built.waypoints.length, expW, `${mp.id} debe conservar exactamente ${expW} waypoints`);
   }
+  assert.ok(Array.isArray(built.supplyStations) && built.supplyStations.length >= 2, `${mp.id} debe tener >= 2 estaciones de suministros`);
+  for (const sup of built.supplyStations) {
+    assert.ok(!pointInsideWall(built, sup.x, sup.y || 0, sup.z), `Estación de suministros dentro de muro en ${mp.id}: ${sup.id}`);
+  }
+  if (mp.id === 'shipment_yard') {
+    assert.equal(built.explosiveBarrels.length, 6, 'shipment_yard debe tener 6 barriles rojos explosivos');
+  }
   if (mp.id === 'blackout_island') {
     assert.ok(Array.isArray(built.animatedObjects) && built.animatedObjects.length >= 1, 'blackout_island debe exponer animatedObjects (radar)');
+  }
+  // Stage 4 map geometry walkability checks
+  if (mp.id === 'nuketown_2099') {
+    assert.ok(pointInsideWall(built, -5.6, 0.5, 24.2) && pointInsideWall(built, 5.6, 0.5, -24.2), 'Nuketown debe tener muros traseros en planta baja');
+    assert.ok(!pointInsideWall(built, 10.6, 4.3, 24.0) && !pointInsideWall(built, 10.6, 4.3, -24.0), 'Nuketown landing superior debe ser transitable');
+    const backWallDeck = built.colliders.some((c) => c.minY <= 3.9 && c.maxY >= 4.1 && c.minX <= 10.6 && c.maxX >= 10.6 && c.minZ <= 24.0 && c.maxZ >= 24.0);
+    assert.ok(backWallDeck, 'Nuketown debe tener plataforma/landing conectada a la rampa +Z');
+  }
+  if (mp.id === 'rust_foundry') {
+    const r1 = built.ramps[0];
+    const r2 = built.ramps[1];
+    assert.ok(r1 && r2, 'Rust Foundry debe tener 2 rampas');
+    assert.ok(!pointInsideWall(built, 0, 0.5, 14), 'Rust Foundry no debe bloquear rampa 1 con crate en (0,0,14)');
+    const swLanding = built.colliders.some((c) => Math.abs(c.maxY - 4.4) < 0.05 && c.minX <= -8.1 && c.maxX >= -8.1 && c.minZ <= 3.8 && c.maxZ >= 3.8);
+    const nwWalkway = built.colliders.some((c) => Math.abs(c.maxY - 8.6) < 0.05 && c.minX <= -5.2 && c.maxX >= -5.2 && c.minZ <= -6.5 && c.maxZ >= -6.5);
+    assert.ok(swLanding && nwWalkway, 'Rust Foundry debe conectar landing nivel 2 y pasarela nivel 3');
+    assert.ok(!pointInsideWall(built, -2.5, 8.7, -4.4), 'Rust Foundry debe tener paso abierto al nivel 3 desde la pasarela NW');
+  }
+  if (mp.id === 'mirage_kasbah') {
+    assert.ok(!pointInsideWall(built, 0, 0.5, 0), 'Mirage Kasbah casa central planta baja debe ser transitable por arco');
+    assert.ok(!pointInsideWall(built, -4.5, 3.5, 0) && !pointInsideWall(built, 4.5, 3.5, 0), 'Mirage Kasbah 2do piso debe ser abierto E-O entre rampas');
+    assert.ok(!pointInsideWall(built, -28, 2.5, -10.8), 'Mirage Kasbah entrada B Apartments debe estar despejada');
   }
 
   for (const team of ['blue', 'red']) {
@@ -173,19 +202,22 @@ for (const mp of MAP_CATALOG) {
     }
   }
   assert.equal(visited.size, built.waypoints.length, `Waypoints desconectados en ${mp.id}`);
-  console.log(`MAP OK ${mp.id}: colliders=${built.colliders.length} ramps=${built.ramps.length} waypoints=${built.waypoints.length} connected=${visited.size}/${built.waypoints.length}`);
+  console.log(`MAP OK ${mp.id}: colliders=${built.colliders.length} ramps=${built.ramps.length} waypoints=${built.waypoints.length} supplies=${built.supplyStations.length} connected=${visited.size}/${built.waypoints.length}`);
 }
 
 // 5) Validate ASSETS_MANIFEST.json and parse every GLB via GLTFLoader.parseAsync
 const manifestPath = path.join(REPO_ROOT, 'assets', 'ASSETS_MANIFEST.json');
 assert.ok(fs.existsSync(manifestPath), 'Falta assets/ASSETS_MANIFEST.json');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
-assert.ok(Array.isArray(manifest.assets) && manifest.assets.length >= 55, `Manifiesto Stage 2 incompleto: ${manifest.assets?.length}`);
+assert.equal(manifest.version, '2.0-stage4', `Versión de manifiesto esperada 2.0-stage4, encontré ${manifest.version}`);
+assert.equal(manifest.assets.length, 103, `Se esperan 103 assets GLB en Stage 4, encontré ${manifest.assets?.length}`);
 assert.ok(manifest.totalSizeMB <= 8.0, `Peso total GLB supera 8 MB: ${manifest.totalSizeMB} MB`);
 
 const gltfLoader = new GLTFLoader();
 let totalDiskBytes = 0;
 let propsDiskBytes = 0;
+let zombiesDiskBytes = 0;
+const zombieIdsFound = new Set();
 const catBytes = {};
 
 for (const entry of manifest.assets) {
@@ -195,6 +227,10 @@ for (const entry of manifest.assets) {
   totalDiskBytes += buf.byteLength;
   catBytes[entry.category] = (catBytes[entry.category] || 0) + buf.byteLength;
   if (entry.category === 'prop_dust_arena') propsDiskBytes += buf.byteLength;
+  if (entry.id.startsWith('zombie_')) {
+    zombiesDiskBytes += buf.byteLength;
+    zombieIdsFound.add(entry.id);
+  }
 
   const sizeKB = buf.byteLength / 1024;
   if (entry.budgetMaxKB) {
@@ -206,6 +242,7 @@ for (const entry of manifest.assets) {
   let boneCount = 0;
   let totalTris = 0;
   const skinnedLodTris = {};
+  const zombieLodTris = {};
   gltf.scene.traverse((o) => {
     if (o.isBone) boneCount += 1;
     if (o.isMesh && o.geometry) {
@@ -213,6 +250,9 @@ for (const entry of manifest.assets) {
       totalTris += t;
       if (o.isSkinnedMesh && o.name.startsWith('Soldier_LOD')) {
         skinnedLodTris[o.name] = t;
+      }
+      if (o.isSkinnedMesh && o.name.startsWith('Zombie_LOD')) {
+        zombieLodTris[o.name] = t;
       }
     }
   });
@@ -233,6 +273,16 @@ for (const entry of manifest.assets) {
     assert.ok((skinnedLodTris.Soldier_LOD2 || 0) <= 800 && skinnedLodTris.Soldier_LOD2 > 0, `LOD2 inválido: ${skinnedLodTris.Soldier_LOD2}`);
     assert.ok(gltf.scene.getObjectByName('weapon_socket_R'), 'soldier_base sin weapon_socket_R');
     console.log(`GLB VALID soldier_base: bones=${boneCount} clips=${clipNames.size} LODs=${JSON.stringify(skinnedLodTris)} size=${sizeKB.toFixed(1)}KB`);
+  } else if (entry.id.startsWith('zombie_')) {
+    assert.ok(boneCount >= 20 && boneCount <= 32, `${entry.id} huesos fuera de 20..32: ${boneCount}`);
+    const clipNames = new Set((gltf.animations || []).map((a) => a.name));
+    for (const req of ['idle', 'walk', 'run', 'attack', 'hit', 'death']) {
+      assert.ok(clipNames.has(req), `${entry.id} carece del clip ${req}`);
+    }
+    for (const lodName of ['Zombie_LOD0', 'Zombie_LOD1', 'Zombie_LOD2']) {
+      assert.ok((zombieLodTris[lodName] || 0) > 0, `${entry.id} carece de SkinnedMesh ${lodName}`);
+    }
+    console.log(`GLB VALID ${entry.id}: bones=${boneCount} clips=${clipNames.size} LODs=${JSON.stringify(zombieLodTris)} size=${sizeKB.toFixed(1)}KB`);
   } else if (entry.id === 'fp_arms') {
     assert.ok(boneCount >= 20 && boneCount <= 26, `fp_arms huesos fuera de 20..26: ${boneCount}`);
     assert.ok(totalTris <= 2800 && totalTris > 0, `fp_arms tris fuera de presupuesto: ${totalTris}`);
@@ -254,6 +304,11 @@ for (const entry of manifest.assets) {
   }
 }
 
+for (const reqZ of ['zombie_walker', 'zombie_runner', 'zombie_brute', 'zombie_explosive', 'zombie_boss']) {
+  assert.ok(zombieIdsFound.has(reqZ), `Falta GLB de zombie requerido: ${reqZ}`);
+}
+assert.ok(zombiesDiskBytes / (1024 * 1024) <= 1.5, `5 zombies GLB exceden 1.5 MB: ${(zombiesDiskBytes / 1048576).toFixed(3)} MB`);
+
 const weaponAttBytes = (catBytes.weapon || 0) + (catBytes.attachment || 0) + (catBytes.melee || 0);
 assert.ok(weaponAttBytes / (1024 * 1024) <= 5.0, `Armas+aditamentos+melee exceden 5.0 MB: ${(weaponAttBytes / 1048576).toFixed(2)} MB`);
 assert.ok(propsDiskBytes / (1024 * 1024) <= 3.5, `Props Dust Arena exceden 3.5 MB: ${(propsDiskBytes / 1048576).toFixed(2)} MB`);
@@ -261,5 +316,5 @@ assert.ok(totalDiskBytes / (1024 * 1024) <= 8.0, `Assets totales exceden 8 MB: $
 
 const catSummary = Object.entries(catBytes).map(([k, v]) => `${k}=${(v / 1024).toFixed(1)}KB`).join(', ');
 console.log(`GLB CATEGORIES: ${catSummary}`);
-console.log(`GLB MANIFEST OK: ${manifest.assets.length} files parsed, total=${(totalDiskBytes / 1024).toFixed(1)}KB (${(totalDiskBytes / 1048576).toFixed(3)}MB), weapons+melee+att=${(weaponAttBytes / 1048576).toFixed(3)}MB, dustProps=${(propsDiskBytes / 1024).toFixed(1)}KB`);
+console.log(`GLB MANIFEST OK: ${manifest.assets.length} files parsed, zombies=${(zombiesDiskBytes / 1024).toFixed(1)}KB (${(zombiesDiskBytes / 1048576).toFixed(3)}MB), total=${(totalDiskBytes / 1024).toFixed(1)}KB (${(totalDiskBytes / 1048576).toFixed(3)}MB), weapons+melee+att=${(weaponAttBytes / 1048576).toFixed(3)}MB, dustProps=${(propsDiskBytes / 1024).toFixed(1)}KB`);
 console.log(`OK VERIFY_GAME_DATA: ${WEAPON_CATALOG.length} firearms (all 33 ref present), ${MELEE_CATALOG.length} melee, ${EQUIPMENT_CATALOG.length} equipment, ${KILLSTREAK_CATALOG.length} streaks, ${MAP_CATALOG.length} maps.`);

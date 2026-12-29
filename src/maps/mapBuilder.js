@@ -194,6 +194,10 @@ class MapBuilderCtx {
     this.ctfFlags = { blue: new THREE.Vector3(), red: new THREE.Vector3() };
     this.lootSpots = [];
     this.zombieStations = {};
+    this.supplyStations = [];
+    this.explosiveBarrels = [];
+    this.explosiveBarrelBodyInst = null;
+    this.explosiveBarrelBandInst = null;
     const mOpts = (extra = {}) => ({
       performanceMode: perf,
       textureQuality: this.textureQuality,
@@ -233,6 +237,9 @@ class MapBuilderCtx {
       glass: perf
         ? new THREE.MeshLambertMaterial({ color: '#264a73' })
         : new THREE.MeshStandardMaterial({ color: '#3b6a94', roughness: 0.12, metalness: 0.82 }),
+      barrelBlue: perf
+        ? new THREE.MeshLambertMaterial({ color: '#2563eb' })
+        : new THREE.MeshStandardMaterial({ color: '#2563eb', roughness: 0.42, metalness: 0.55 }),
       emissiveWarm: new THREE.MeshBasicMaterial({ color: '#fde68a' }),
       emissiveCyan: new THREE.MeshBasicMaterial({ color: '#22d3ee' }),
       hazard: makeMat('hazard', '#eab308', '#18181b', 'hazard', mOpts({ roughness: 0.62, metalness: 0.18 })),
@@ -638,6 +645,11 @@ function buildDustArena(ctx) {
     ammoCrate: [0, 0, 18],
     perks: [[38, 0, 4], [-38, 0, 4], [-34, 1.8, -34], [18, 0, 34]],
   });
+  ctx.supplyStations = [
+    { id: 'sup_mid', x: 4.2, y: 0, z: 24, label: 'Suministros Mid' },
+    { id: 'sup_a', x: 38, y: 0, z: -2, label: 'Suministros A' },
+    { id: 'sup_b', x: -38, y: 0, z: -2, label: 'Suministros B' },
+  ];
   ctx.addWaypoints([
     [0, 0, 36], [-18, 0, 36], [18, 0, 36], [-36, 0, 30], [36, 0, 30],
     [-18, 0, 14], [0, 0, 14], [18, 0, 14], [-38, 0, 8], [38, 0, 8],
@@ -656,11 +668,13 @@ function buildNuketown2099(ctx) {
   // Two symmetrical 2-story houses (-Z blue house, +Z red house)
   const buildHouse = (zSign, wallMat) => {
     const hz = zSign * 19;
-    // Ground floor sides (open front & back doors)
+    // Ground floor sides + front & back walls (both doorways open at center)
     ctx.addBox(-9, 0, hz, 1.2, 4.0, 11, wallMat);
     ctx.addBox(9, 0, hz, 1.2, 4.0, 11, wallMat);
     ctx.addBox(-5.6, 0, hz - zSign * 5.2, 6.2, 4.0, 1.2, wallMat);
     ctx.addBox(5.6, 0, hz - zSign * 5.2, 6.2, 4.0, 1.2, wallMat);
+    ctx.addBox(-5.6, 0, hz + zSign * 5.2, 6.2, 4.0, 1.2, wallMat);
+    ctx.addBox(5.6, 0, hz + zSign * 5.2, 6.2, 4.0, 1.2, wallMat);
     // Floor 2 deck
     ctx.addBox(0, 3.8, hz, 19.2, 0.4, 11.4, ctx.mats.roofDark);
     // Bright interior ceiling soffit & beams so inside ceilings are never pitch-black
@@ -668,41 +682,54 @@ function buildNuketown2099(ctx) {
     ctx.addDetailTrim(0, 3.59, hz - 3.0, 16.7, 0.14, 0.34, ctx.mats.woodDoor, 'medium');
     ctx.addDetailTrim(0, 3.59, hz, 16.7, 0.14, 0.34, ctx.mats.woodDoor, 'medium');
     ctx.addDetailTrim(0, 3.59, hz + 3.0, 16.7, 0.14, 0.34, ctx.mats.woodDoor, 'medium');
-    // Balcony parapet facing center
+    // Balcony parapet facing center + front corner walls framing window opening
     ctx.addBox(-5.5, 4.2, hz - zSign * 5.2, 6.2, 1.2, 0.8, wallMat);
     ctx.addBox(5.5, 4.2, hz - zSign * 5.2, 6.2, 1.2, 0.8, wallMat);
+    ctx.addBox(-7.8, 4.2, hz - zSign * 5.2, 2.4, 3.4, 0.9, wallMat);
+    ctx.addBox(7.8, 4.2, hz - zSign * 5.2, 2.4, 3.4, 0.9, wallMat);
     // Roof overhang + light underside soffit + eave lintel
     ctx.addBox(0, 7.6, hz, 20.5, 0.6, 12.2, ctx.mats.roofDark);
     ctx.addDetailTrim(0, 7.53, hz, 19.6, 0.07, 11.4, ctx.mats.whiteWall, 'low');
     ctx.addDetailTrim(0, 7.56, hz - zSign * 6.0, 20.7, 0.22, 0.36, ctx.mats.whiteWall, 'medium');
-    // Back corner walls on 2nd floor
+    // 2nd floor left wall, shortened right wall (leaves rear-right entry to ramp landing), and back wall
     ctx.addBox(-9, 4.2, hz, 1.2, 3.4, 11, wallMat);
-    ctx.addBox(9, 4.2, hz, 1.2, 3.4, 11, wallMat);
-    // Doorway lintel trim (purely visual)
-    ctx.addDetailTrim(0, 3.45, hz - zSign * 5.2, 5.2, 0.35, 1.42, ctx.mats.whiteWall, 'high');
-    // Stage 2 Nuketown modular facade details (doorframes, windows, balcony railings, backyard fence)
+    ctx.addBox(9, 4.2, hz - zSign * 1.8, 1.2, 3.4, 7.4, wallMat);
+    ctx.addBox(-1.6, 4.2, hz + zSign * 5.2, 14.4, 3.4, 0.9, wallMat);
+    // Doorway lintel trims (front & back, always visible so doorways frame cleanly)
+    ctx.addDetailTrim(0, 3.45, hz - zSign * 5.2, 5.2, 0.35, 1.42, ctx.mats.whiteWall, 'low');
+    ctx.addDetailTrim(0, 3.45, hz + zSign * 5.2, 5.2, 0.35, 1.42, ctx.mats.whiteWall, 'low');
+    // Stage 2/4 Nuketown modular facade details (doorframes, seated windows, balcony railings, backyard fence)
     ctx.addModularProp('prop_nuke_doorframe', 0, 0, hz - zSign * 5.82, {
       rotY: zSign > 0 ? Math.PI : 0, minDensity: 'low', isDetail: true,
     });
-    for (const wx of [-5.8, 5.8]) {
-      ctx.addModularProp('prop_nuke_window', wx, 1.4, hz - zSign * 5.82, {
+    ctx.addModularProp('prop_nuke_doorframe', 0, 0, hz + zSign * 5.82, {
+      rotY: zSign > 0 ? 0 : Math.PI, minDensity: 'low', isDetail: true,
+    });
+    for (const wx of [-5.6, 5.6]) {
+      ctx.addModularProp('prop_nuke_window', wx, 1.35, hz - zSign * 5.80, {
         rotY: zSign > 0 ? Math.PI : 0, minDensity: 'low', isDetail: true,
       });
-      ctx.addModularProp('prop_nuke_window', wx, 1.4, hz + zSign * 5.82, {
-        rotY: zSign > 0 ? 0 : Math.PI, minDensity: 'medium', isDetail: true,
+      ctx.addModularProp('prop_nuke_window', wx, 1.35, hz + zSign * 5.80, {
+        rotY: zSign > 0 ? 0 : Math.PI, minDensity: 'low', isDetail: true,
       });
     }
+    ctx.addModularProp('prop_nuke_window', -1.6, 5.1, hz + zSign * 5.68, {
+      rotY: zSign > 0 ? 0 : Math.PI, minDensity: 'low', isDetail: true,
+    });
     for (const rx of [-5.5, 5.5]) {
       ctx.addModularProp('prop_dust_railing', rx, 5.4, hz - zSign * 5.2, {
         scale: [1.45, 0.85, 1], minDensity: 'low', isDetail: true,
       });
     }
     ctx.addModularProp('prop_nuke_window', -9.64, 5.1, hz, { rotY: -Math.PI / 2, minDensity: 'medium', isDetail: true });
-    ctx.addModularProp('prop_nuke_window', 9.64, 5.1, hz, { rotY: Math.PI / 2, minDensity: 'medium', isDetail: true });
+    ctx.addModularProp('prop_nuke_window', 9.64, 5.1, hz - zSign * 1.8, { rotY: Math.PI / 2, minDensity: 'medium', isDetail: true });
     ctx.addModularProp('prop_nuke_fence', -14.5, 0, hz + zSign * 5.4, { minDensity: 'medium', isDetail: true });
     ctx.addModularProp('prop_nuke_fence', 18.5, 0, hz + zSign * 5.4, { minDensity: 'medium', isDetail: true });
-    // Ramp up from backyard
+    // Ramp up from side + grounded upper landing connecting seamlessly into 2nd floor
     ctx.addRamp(11.6, 0, hz + zSign * 0.5, 4.2, 11, zSign > 0 ? 0 : 4.2, zSign > 0 ? 4.2 : 0, 'z', ctx.mats.steel);
+    ctx.addBox(10.6, 3.8, hz + zSign * 5.0, 6.4, 0.4, 3.6, ctx.mats.roofDark);
+    ctx.addBox(13.4, 0, hz + zSign * 3.6, 0.45, 3.8, 0.45, ctx.mats.steel, { collide: false });
+    ctx.addBox(13.4, 0, hz + zSign * 6.4, 0.45, 3.8, 0.45, ctx.mats.steel, { collide: false });
     // Garage side cover
     ctx.addCrate(-18, 0, hz, 2.2);
     ctx.addCrate(18, 0, hz - zSign * 4, 2.2);
@@ -766,6 +793,10 @@ function buildNuketown2099(ctx) {
     ammoCrate: [0, 0, -14],
     perks: [[-24, 0, 18], [24, 0, 18], [-24, 0, -18], [24, 0, -18]],
   });
+  ctx.supplyStations = [
+    { id: 'sup_blue', x: -13.5, y: 0, z: 27.0, label: 'Suministros Azul' },
+    { id: 'sup_red', x: 13.5, y: 0, z: -27.0, label: 'Suministros Rojo' },
+  ];
   ctx.addWaypoints([
     [0, 0, 29], [-16, 0, 28], [16, 0, 28], [0, 0, 19], [-14, 0, 10], [14, 0, 10],
     [-24, 0, 0], [0, 0, 0], [24, 0, 0], [-14, 0, -10], [14, 0, -10],
@@ -811,12 +842,77 @@ function buildShipmentYard(ctx) {
   ].forEach(([px, py, pz, ry]) => {
     ctx.addModularProp('prop_ship_pallet', px, py, pz, { rotY: ry, minDensity: 'medium', isDetail: true });
   });
+  // Decorative blue barrels (non-explosive, merged statically for zero extra draw calls)
   [
-    [-1.8, 0, 1.8], [1.8, 0, -1.8], [-21.5, 0, -11.5], [21.5, 0, 11.5],
-    [-9.4, 0, -13.2], [9.4, 0, 13.2],
+    [-18.8, 0, -15.0], [18.8, 0, -15.0], [-18.8, 0, 15.0], [18.8, 0, 15.0],
+    [-10.0, 0, 0.0], [10.0, 0, 0.0],
   ].forEach(([bx, by, bz]) => {
-    ctx.addModularProp('prop_dust_barrel', bx, by, bz, { minDensity: 'low', castShadow: true });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 1.16, 12), ctx.mats.barrelBlue);
+    body.position.set(bx, by + 0.58, bz);
+    body.castShadow = ctx.castShadows;
+    body.receiveShadow = ctx.castShadows;
+    body.userData.isDetailProp = true;
+    ctx.group.add(body);
+    const rimTop = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.08, 12), ctx.mats.steel);
+    rimTop.position.set(bx, by + 1.06, bz);
+    rimTop.userData.isDetailProp = true;
+    ctx.group.add(rimTop);
+    const rimMid = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.08, 12), ctx.mats.steel);
+    rimMid.position.set(bx, by + 0.58, bz);
+    rimMid.userData.isDetailProp = true;
+    ctx.group.add(rimMid);
   });
+
+  // 6 interactive RED explosive barrels (2 instanced draw calls total, noMerge:true)
+  const expCoords = [
+    [-2.2, 0, 2.2], [2.2, 0, -2.2], [-20.8, 0, -11.0], [20.8, 0, 11.0],
+    [-9.2, 0, -11.6], [9.2, 0, 11.6],
+  ];
+  const expBodyGeo = new THREE.CylinderGeometry(0.38, 0.38, 1.18, 12);
+  const expBodyMat = ctx.perf
+    ? new THREE.MeshLambertMaterial({ color: '#ffffff' })
+    : new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.38, metalness: 0.45 });
+  const expBandGeo = new THREE.CylinderGeometry(0.395, 0.395, 0.22, 12);
+  const expBandMat = ctx.mats.hazard;
+  const bodyInst = new THREE.InstancedMesh(expBodyGeo, expBodyMat, expCoords.length);
+  const bandInst = new THREE.InstancedMesh(expBandGeo, expBandMat, expCoords.length);
+  bodyInst.userData.noMerge = true;
+  bandInst.userData.noMerge = true;
+  bodyInst.castShadow = ctx.castShadows;
+  bodyInst.receiveShadow = ctx.castShadows;
+  bodyInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  bandInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const expDummy = new THREE.Object3D();
+  const baseRed = new THREE.Color('#dc2626');
+  ctx.explosiveBarrels = [];
+  expCoords.forEach(([bx, by, bz], idx) => {
+    expDummy.position.set(bx, by + 0.59, bz);
+    expDummy.rotation.set(0, 0, 0);
+    expDummy.scale.set(1, 1, 1);
+    expDummy.updateMatrix();
+    bodyInst.setMatrixAt(idx, expDummy.matrix);
+    bodyInst.setColorAt(idx, baseRed);
+    expDummy.position.set(bx, by + 0.68, bz);
+    expDummy.updateMatrix();
+    bandInst.setMatrixAt(idx, expDummy.matrix);
+    ctx.explosiveBarrels.push({
+      id: `ship_barrel_${idx}`,
+      index: idx,
+      pos: new THREE.Vector3(bx, by, bz),
+      radius: 0.42,
+      height: 1.24,
+      hits: 0,
+      maxHits: 3,
+      alive: true,
+    });
+  });
+  bodyInst.instanceMatrix.needsUpdate = true;
+  if (bodyInst.instanceColor) bodyInst.instanceColor.needsUpdate = true;
+  bandInst.instanceMatrix.needsUpdate = true;
+  ctx.group.add(bodyInst, bandInst);
+  ctx.explosiveBarrelBodyInst = bodyInst;
+  ctx.explosiveBarrelBandInst = bandInst;
+
   [
     [-22.0, 0, -15.0, Math.PI / 2], [22.0, 0, 15.0, -Math.PI / 2],
     [0, 0, -22.6, 0], [0, 0, 22.6, Math.PI],
@@ -852,6 +948,10 @@ function buildShipmentYard(ctx) {
     ammoCrate: [-10, 0, 10],
     perks: [[-20, 0, -20], [20, 0, -20], [-20, 0, 20], [20, 0, 20]],
   });
+  ctx.supplyStations = [
+    { id: 'sup_s', x: -12, y: 0, z: 21, label: 'Suministros Sur' },
+    { id: 'sup_n', x: 12, y: 0, z: -21, label: 'Suministros Norte' },
+  ];
   ctx.addWaypoints([
     [-18, 0, 18], [0, 0, 18], [18, 0, 18], [-11, 0, 9], [0, 0, 9], [11, 0, 9],
     [-19, 0, 0], [-6, 0, 0], [6, 0, 0], [19, 0, 0],
@@ -875,12 +975,20 @@ function buildRustFoundry(ctx) {
   // Mid platform (y = 4.2) & top platform (y = 8.4)
   ctx.addBox(0, 4.0, 0, 12, 0.4, 12, ctx.mats.steel);
   ctx.addBox(0, 8.2, 0, 9.5, 0.4, 9.5, ctx.mats.steel);
-  // Top sniper cover rails
-  ctx.addBox(0, 8.6, -4.4, 8, 1.1, 0.4, ctx.mats.rustMetal);
+  // Top sniper cover rails (north rail shortened so NW walkway opens cleanly onto top deck)
+  ctx.addBox(2.0, 8.6, -4.4, 4.2, 1.1, 0.4, ctx.mats.rustMetal);
   ctx.addBox(0, 8.6, 4.4, 8, 1.1, 0.4, ctx.mats.rustMetal);
-  // Walkable ramps up the tower
-  ctx.addRamp(0, 0, 11.5, 4.2, 12, 4.4, 0, 'z', ctx.mats.steel);
-  ctx.addRamp(-10.5, 0, 0, 10, 4.0, 4.4, 8.6, 'x', ctx.mats.steel);
+  // Continuous connected ramps up to Level 2 (y=4.4) and Level 3 (y=8.6)
+  ctx.addRamp(0, 0, 11.6, 4.2, 11.6, 4.4, 0, 'z', ctx.mats.steel);
+  ctx.addBox(-8.1, 4.0, 3.8, 4.4, 0.4, 4.4, ctx.mats.steel);
+  ctx.addRamp(-8.1, 0, -2.2, 3.8, 8.4, 8.6, 4.4, 'z', ctx.mats.steel);
+  ctx.addBox(-5.2, 8.2, -6.5, 9.8, 0.4, 3.8, ctx.mats.steel);
+  // Grounded steel support legs & safety rail trims for elevated landings/walkway
+  ctx.addBox(-10.0, 0, 5.7, 0.45, 4.0, 0.45, ctx.mats.steel, { collide: false });
+  ctx.addBox(-10.0, 0, 1.9, 0.45, 4.0, 0.45, ctx.mats.steel, { collide: false });
+  ctx.addBox(-9.8, 0, -8.1, 0.45, 8.2, 0.45, ctx.mats.steel, { collide: false });
+  ctx.addBox(-5.4, 0, -8.1, 0.45, 8.2, 0.45, ctx.mats.steel, { collide: false });
+  ctx.addModularProp('prop_dust_railing', -5.2, 8.6, -8.25, { scale: [2.4, 1, 1], minDensity: 'low', isDetail: true });
 
   // Stage 2 Rust Foundry central tower trusses, guardrails, pipes, tank domes & smokestacks
   for (const ty of [0.5, 4.4, 8.6]) {
@@ -894,7 +1002,7 @@ function buildRustFoundry(ctx) {
   ctx.addModularProp('prop_dust_railing', 0, 4.4, -5.85, { scale: [2.8, 1, 1], minDensity: 'low', isDetail: true });
   ctx.addModularProp('prop_dust_railing', 5.85, 4.4, 0, { rotY: Math.PI / 2, scale: [2.8, 1, 1], minDensity: 'low', isDetail: true });
   ctx.addModularProp('prop_dust_railing', 4.6, 8.6, 0, { rotY: Math.PI / 2, scale: [2.1, 1, 1], minDensity: 'medium', isDetail: true });
-  ctx.addModularProp('prop_rust_truss', 0, 9.7, -4.4, { scale: [2.1, 0.65, 1], minDensity: 'medium', isDetail: true });
+  ctx.addModularProp('prop_rust_truss', 2.0, 9.7, -4.4, { scale: [1.1, 0.65, 1], minDensity: 'medium', isDetail: true });
   ctx.addModularProp('prop_rust_truss', 0, 9.7, 4.4, { scale: [2.1, 0.65, 1], minDensity: 'medium', isDetail: true });
   ctx.addDetailTrim(0, 12.0, 0, 11.4, 0.35, 11.4, ctx.mats.steel, 'medium');
 
@@ -908,7 +1016,7 @@ function buildRustFoundry(ctx) {
   ctx.addCrate(-14, 0, 0, 2.4);
   ctx.addCrate(14, 0, 0, 2.4);
   ctx.addCrate(0, 0, -14, 2.2);
-  ctx.addCrate(0, 0, 14, 2.2);
+  ctx.addCrate(7.5, 0, 14, 2.2);
 
   // Tank domes, overhead/perimeter flanged pipes with valves & outer smokestacks
   ctx.addModularProp('prop_rust_tank_cap', -22, 4.5, -18, { minDensity: 'low', castShadow: false });
@@ -959,6 +1067,10 @@ function buildRustFoundry(ctx) {
     ammoCrate: [0, 0, -20],
     perks: [[-30, 0, 24], [30, 0, 24], [-30, 0, -24], [30, 0, -24]],
   });
+  ctx.supplyStations = [
+    { id: 'sup_s', x: 12, y: 0, z: 21, label: 'Suministros Sur' },
+    { id: 'sup_n', x: -12, y: 0, z: -21, label: 'Suministros Norte' },
+  ];
   ctx.addWaypoints([
     [0, 0, 30], [-16, 0, 28], [16, 0, 28], [-24, 0, 8], [24, 0, 8],
     [0, 0, 18], [0, 4.4, 0], [0, 0, -18], [-24, 0, -8], [24, 0, -8],
@@ -971,24 +1083,40 @@ function buildMirageKasbah(ctx) {
   ctx.addGround(S, ctx.mats.sandFloor);
   ctx.addWallsBorder(S, 8.5, ctx.mats.whiteWall);
 
-  // Mid courtyard + central window snipers nest
-  ctx.addBox(0, 0, 0, 16, 3.2, 6, ctx.mats.terracotta);
-  ctx.addBox(-4.5, 3.2, 0, 5, 3.2, 6, ctx.mats.whiteWall);
-  ctx.addBox(4.5, 3.2, 0, 5, 3.2, 6, ctx.mats.whiteWall);
+  // Mid courtyard house: passable ground floor archway + open E-W 2nd floor sniper nest + roof
+  ctx.addBox(-5.5, 0, 0, 5.0, 2.85, 6.0, ctx.mats.terracotta);
+  ctx.addBox(5.5, 0, 0, 5.0, 2.85, 6.0, ctx.mats.terracotta);
+  ctx.addBox(0, 2.85, 0, 16.4, 0.35, 6.4, ctx.mats.sandDark);
+  ctx.addBox(-5.5, 3.2, -2.6, 5.0, 3.2, 0.8, ctx.mats.whiteWall);
+  ctx.addBox(5.5, 3.2, -2.6, 5.0, 3.2, 0.8, ctx.mats.whiteWall);
+  ctx.addBox(-5.5, 3.2, 2.6, 5.0, 3.2, 0.8, ctx.mats.whiteWall);
+  ctx.addBox(5.5, 3.2, 2.6, 5.0, 3.2, 0.8, ctx.mats.whiteWall);
+  ctx.addBox(0, 3.2, -2.6, 6.0, 1.0, 0.6, ctx.mats.sandDark);
+  ctx.addBox(0, 3.2, 2.6, 6.0, 1.0, 0.6, ctx.mats.sandDark);
+  ctx.addBox(0, 6.4, 0, 16.6, 0.4, 6.8, ctx.mats.roofDark);
   ctx.addRamp(-11.5, 0, 0, 7.5, 4.4, 0, 3.2, 'x', ctx.mats.sandDark);
   ctx.addRamp(11.5, 0, 0, 7.5, 4.4, 3.2, 0, 'x', ctx.mats.sandDark);
 
-  // A Palace (+X, -Z)
+  // A Palace (+X, -Z) with open pavilion roof & unobstructed ramps
   ctx.addBox(26, 0, -20, 18, 2.4, 14, ctx.mats.whiteWall);
   ctx.addRamp(14, 0, -20, 7, 5, 0, 2.4, 'x', ctx.mats.sand);
   ctx.addRamp(26, 0, -9, 6, 8, 2.4, 0, 'z', ctx.mats.sand);
+  ctx.addBox(18.0, 2.4, -26.0, 0.7, 3.8, 0.7, ctx.mats.terracotta, { collide: false });
+  ctx.addBox(34.0, 2.4, -26.0, 0.7, 3.8, 0.7, ctx.mats.terracotta, { collide: false });
+  ctx.addBox(18.0, 2.4, -14.0, 0.7, 3.8, 0.7, ctx.mats.terracotta, { collide: false });
+  ctx.addBox(34.0, 2.4, -14.0, 0.7, 3.8, 0.7, ctx.mats.terracotta, { collide: false });
+  ctx.addBox(26, 6.2, -20, 17.6, 0.4, 13.6, ctx.mats.roofDark);
   ctx.addCrate(28, 2.4, -22, 2.2);
   ctx.addCrate(22, 2.4, -18, 2.0);
 
-  // B Apartments (-X, -Z)
+  // B Apartments (-X, -Z) with open ramp doorway into upper room & roof
   ctx.addBox(-28, 0, -18, 16, 2.2, 16, ctx.mats.whiteWall);
   ctx.addRamp(-28, 0, -6, 6, 8, 2.2, 0, 'z', ctx.mats.sand);
-  ctx.addBox(-28, 2.2, -25, 14, 3.6, 2, ctx.mats.terracotta);
+  ctx.addBox(-28, 2.2, -25, 14, 3.4, 2, ctx.mats.terracotta);
+  ctx.addBox(-35.2, 2.2, -18, 1.6, 3.4, 14, ctx.mats.whiteWall);
+  ctx.addBox(-33.4, 2.2, -10.8, 5.2, 3.4, 1.6, ctx.mats.whiteWall);
+  ctx.addBox(-22.6, 2.2, -10.8, 5.2, 3.4, 1.6, ctx.mats.whiteWall);
+  ctx.addBox(-28, 5.6, -18, 16.4, 0.4, 16.4, ctx.mats.roofDark);
   ctx.addCrate(-28, 2.2, -16, 2.2);
 
   // Market stalls & connector walls
@@ -1001,12 +1129,12 @@ function buildMirageKasbah(ctx) {
   ctx.addCrate(34, 0, 10, 2.4);
   ctx.addCrate(-34, 0, 10, 2.4);
 
-  // Stage 2 Mirage Kasbah Mediterranean arches, balconies, grounded canopies, market stalls & lanterns
+  // Stage 2/4 Mirage Kasbah Mediterranean arches, balconies (clear of ramps!), grounded canopies, market stalls & lanterns
   ctx.addModularProp('prop_mirage_arch', 0, 0, -10.5, { minDensity: 'low', castShadow: true });
   ctx.addModularProp('prop_mirage_arch', 0, 0, 10.5, { minDensity: 'low', castShadow: true });
   ctx.addModularProp('prop_mirage_arch', -16, 0, 28, { rotY: Math.PI / 2, minDensity: 'medium', castShadow: true });
   ctx.addModularProp('prop_mirage_arch', 16, 0, 28, { rotY: Math.PI / 2, minDensity: 'medium', castShadow: true });
-  ctx.addModularProp('prop_mirage_balcony', 26, 2.4, -12.6, { minDensity: 'low', isDetail: true });
+  ctx.addModularProp('prop_mirage_balcony', 20.2, 2.4, -13.0, { minDensity: 'low', isDetail: true });
   ctx.addModularProp('prop_mirage_balcony', -28, 3.8, -24.0, { rotY: 0, minDensity: 'low', isDetail: true });
   ctx.addModularProp('prop_mirage_balcony', 0, 3.2, 3.05, { minDensity: 'medium', isDetail: true });
   // Grounded market canopies (posts anchored flush on y=0 / platform y=2.4)
@@ -1056,6 +1184,11 @@ function buildMirageKasbah(ctx) {
     ammoCrate: [0, 0, -24],
     perks: [[36, 0, 24], [-36, 0, 24], [-28, 2.2, -22], [18, 0, 4]],
   });
+  ctx.supplyStations = [
+    { id: 'sup_mid', x: 0, y: 0, z: 26, label: 'Suministros Mid' },
+    { id: 'sup_a', x: 36, y: 0, z: -6, label: 'Suministros A' },
+    { id: 'sup_b', x: -36, y: 0, z: -6, label: 'Suministros B' },
+  ];
   ctx.addWaypoints([
     [0, 0, 34], [-18, 0, 34], [18, 0, 34], [-28, 0, 14], [0, 0, 14], [28, 0, 14],
     [-34, 0, 0], [-16, 0, 0], [0, 3.2, 0], [16, 0, 0], [34, 0, 0],
@@ -1178,6 +1311,12 @@ function buildBlackoutIsland(ctx) {
     ammoCrate: [0, 0, -20],
     perks: [[-36, 0, 26], [36, 0, 26], [-36, 0, -26], [36, 0, -26]],
   });
+  ctx.supplyStations = [
+    { id: 'sup_c', x: 14, y: 0, z: 20, label: 'Suministros Centro' },
+    { id: 'sup_nw', x: -36, y: 0, z: -32, label: 'Suministros Hangar' },
+    { id: 'sup_ne', x: 36, y: 0, z: -28, label: 'Suministros Radar' },
+    { id: 'sup_se', x: 32, y: 0, z: 36, label: 'Suministros Búnker' },
+  ];
   ctx.addWaypoints([
     [0, 0, 62], [-28, 0, 56], [28, 0, 56], [-48, 0, 26], [0, 0, 28], [48, 0, 26],
     [-62, 0, 0], [-22, 0, 0], [0, 4.2, 0], [22, 0, 0], [62, 0, 0],
@@ -1315,6 +1454,7 @@ function mergeStaticMapMeshes(ctx) {
     return false;
   };
 
+  const veryCompactMap = (ctx.mapDef.size || 96) <= 52;
   const compactMap = (ctx.mapDef.size || 96) <= 72;
   const buckets = new Map();
   const toRemove = [];
@@ -1327,9 +1467,11 @@ function mergeStaticMapMeshes(ctx) {
     const wp = new THREE.Vector3();
     wp.setFromMatrixPosition(o.matrixWorld);
     const key = isDetail
-      ? compactMap
-        ? `D|${getMatId(mat)}|${wp.z >= 0 ? 1 : 0}`
-        : `D|${getMatId(mat)}|${wp.x >= 0 ? 1 : 0}_${wp.z >= 0 ? 1 : 0}`
+      ? veryCompactMap
+        ? `D|${getMatId(mat)}|0`
+        : compactMap
+          ? `D|${getMatId(mat)}|${wp.z >= 0 ? 1 : 0}`
+          : `D|${getMatId(mat)}|${wp.x >= 0 ? 1 : 0}_${wp.z >= 0 ? 1 : 0}`
       : `S|${getMatId(mat)}|${o.castShadow ? 1 : 0}`;
 
     let bucket = buckets.get(key);
@@ -1489,6 +1631,10 @@ export function buildMap(mapId, options = {}) {
     ctfFlags: ctx.ctfFlags,
     lootSpots: ctx.lootSpots,
     zombieStations: ctx.zombieStations,
+    supplyStations: ctx.supplyStations,
+    explosiveBarrels: ctx.explosiveBarrels,
+    explosiveBarrelBodyInst: ctx.explosiveBarrelBodyInst,
+    explosiveBarrelBandInst: ctx.explosiveBarrelBandInst,
     halfSize: mapDef.size / 2,
   };
 }

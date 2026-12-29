@@ -12,6 +12,8 @@ let sharedCamera = null;
 let currentW = 260;
 let currentH = 146;
 let webglFailed = false;
+let idleReleaseTimer = null;
+let onThumbContextLost = null;
 const thumbCache = new Map();
 
 function getThumbnailTier() {
@@ -40,7 +42,49 @@ function getThumbnailTier() {
   };
 }
 
+export function releaseThumbnailerContext() {
+  if (idleReleaseTimer) {
+    clearTimeout(idleReleaseTimer);
+    idleReleaseTimer = null;
+  }
+  if (sharedRenderer) {
+    const el = sharedRenderer.domElement;
+    if (onThumbContextLost && el) {
+      el.removeEventListener('webglcontextlost', onThumbContextLost);
+    }
+    onThumbContextLost = null;
+    if (sharedScene) {
+      disposeObject3D(sharedScene);
+      sharedScene = null;
+    }
+    sharedCamera = null;
+    try {
+      sharedRenderer.dispose();
+    } catch (_e) { /* ignore */ }
+    try {
+      sharedRenderer.forceContextLoss?.();
+    } catch (_e) { /* ignore */ }
+    if (el) {
+      el.width = 0;
+      el.height = 0;
+    }
+    sharedRenderer = null;
+  }
+  webglFailed = false;
+}
+
+function scheduleIdleRelease() {
+  if (idleReleaseTimer) clearTimeout(idleReleaseTimer);
+  idleReleaseTimer = setTimeout(() => {
+    idleReleaseTimer = null;
+    releaseThumbnailerContext();
+  }, 120);
+}
+
 function ensureOffscreen(w, h) {
+  if (sharedRenderer?.getContext?.()?.isContextLost?.()) {
+    releaseThumbnailerContext();
+  }
   if (webglFailed) return false;
   if (!sharedRenderer) {
     try {
@@ -54,6 +98,11 @@ function ensureOffscreen(w, h) {
         preserveDrawingBuffer: true,
         powerPreference: 'low-power',
       });
+      onThumbContextLost = (e) => {
+        e.preventDefault();
+        releaseThumbnailerContext();
+      };
+      canvas.addEventListener('webglcontextlost', onThumbContextLost, false);
       sharedRenderer.setSize(w, h, false);
       sharedRenderer.setPixelRatio(1);
       sharedRenderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -152,6 +201,7 @@ export function renderWeaponThumbnail(weaponDef, customConfig = null) {
     thumbCache.delete(firstKey);
   }
   thumbCache.set(sig, dataUrl);
+  scheduleIdleRelease();
   return dataUrl;
 }
 
@@ -166,9 +216,6 @@ export function invalidateAllWeaponThumbnails() {
 }
 
 export function disposeThumbnailer() {
-  if (sharedRenderer) {
-    sharedRenderer.dispose();
-    sharedRenderer = null;
-  }
+  releaseThumbnailerContext();
   thumbCache.clear();
 }

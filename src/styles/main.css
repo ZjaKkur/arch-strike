@@ -244,7 +244,7 @@ body.in-game .top-nav { display: none; }
 .w-mini-bar > i { display: block; height: 100%; background: var(--accent); }
 
 /* ======================== GUNSMITH 3D ======================== */
-.gunsmith-canvas-wrap { position: absolute; inset: 0; }
+.gunsmith-canvas-wrap { position: absolute; inset: 0; background: #101824; }
 .gunsmith-ui {
   position: absolute; inset: 0; pointer-events: none;
   display: grid; grid-template-columns: 330px 1fr 290px; padding: 14px; gap: 14px;
@@ -319,7 +319,7 @@ body.in-game .top-nav { display: none; }
 .fpill { font-size: 10px; font-weight: 800; padding: 3px 7px; border-radius: 4px; background: rgba(56,189,248,0.16); color: var(--accent); border: 1px solid rgba(56,189,248,0.35); }
 
 /* ======================== IN-GAME HUD (4 THEMES) ======================== */
-.fps-canvas-wrap { position: absolute; inset: 0; background: #000; }
+.fps-canvas-wrap { position: absolute; inset: 0; background: #0b1018; }
 .hud-root { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 
 .crosshair { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }

@@ -338,6 +338,140 @@ class AssetManager {
     return mat;
   }
 
+  getZombieMaterial(zombieType = 'walker', settings = {}, hw = {}) {
+    const perf = Boolean(settings.performanceMode);
+    const rawQ = Number(settings.textureQuality) || (perf ? 256 : 512);
+    const texSize = perf ? 256 : Math.min(512, Math.max(256, rawQ));
+    const aniso = Math.min(Math.max(1, settings.anisotropy || 1), hw?.maxAnisotropy || 1);
+    const zType = ['walker', 'runner', 'brute', 'explosive', 'boss'].includes(zombieType) ? zombieType : 'walker';
+    const key = `zombie|${zType}|${perf ? 'L' : 'S'}|sz:${texSize}`;
+
+    if (this.materialCache.has(key)) {
+      const mat = this.materialCache.get(key);
+      if (mat.map && mat.map.anisotropy !== aniso) {
+        mat.map.anisotropy = aniso;
+        mat.map.needsUpdate = true;
+      }
+      return mat;
+    }
+
+    const palettes = {
+      walker: { skin: '#6a8f63', cloth: '#455c42', vest: '#313d30', gear: '#1f2622', visor: '#ef4444' },
+      runner: { skin: '#8a7456', cloth: '#544533', vest: '#3c2e22', gear: '#241e1a', visor: '#f97316' },
+      brute: { skin: '#6b515e', cloth: '#3a2b34', vest: '#2a2026', gear: '#1b1d24', visor: '#f43f5e' },
+      explosive: { skin: '#899c35', cloth: '#4d5924', vest: '#353e18', gear: '#242916', visor: '#a3e635' },
+      boss: { skin: '#992d2d', cloth: '#521818', vest: '#341111', gear: '#1e1618', visor: '#fde047' },
+    };
+    const pal = palettes[zType];
+
+    if (typeof document === 'undefined') {
+      const fallback = new THREE.MeshLambertMaterial({ color: pal.cloth });
+      fallback.userData = { sharedAsset: true };
+      this.materialCache.set(key, fallback);
+      return fallback;
+    }
+
+    const size = texSize;
+    const half = size / 2;
+    const sc = size / 256;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+
+    const emC = document.createElement('canvas');
+    emC.width = size;
+    emC.height = size;
+    const emCtx = emC.getContext('2d');
+    emCtx.fillStyle = '#000000';
+    emCtx.fillRect(0, 0, size, size);
+
+    // 1) gear [u:0..0.5, y:half..size]
+    ctx.fillStyle = pal.gear;
+    ctx.fillRect(0, half, half, half);
+    for (let i = 0; i < 90; i++) {
+      ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.18)';
+      ctx.fillRect(hash01(i * 15.1) * half, half + hash01(i * 27.9) * half, 6 * sc, 5 * sc);
+    }
+
+    // 2) uniform / tattered cloth [u:0.5..1.0, y:half..size]
+    ctx.fillStyle = pal.cloth;
+    ctx.fillRect(half, half, half, half);
+    for (let i = 0; i < 110; i++) {
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(20,10,10,0.22)' : 'rgba(180,190,150,0.06)';
+      ctx.fillRect(half + hash01(i * 19.3) * half, half + hash01(i * 33.7) * half, 10 * sc, 6 * sc);
+    }
+
+    // 3) vest / torso armor [u:0..0.5, y:0..half]
+    ctx.fillStyle = pal.vest;
+    ctx.fillRect(0, 0, half, half);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    for (let y = 14 * sc; y < half; y += 16 * sc) {
+      ctx.fillRect(6 * sc, y, half - 12 * sc, 4 * sc);
+    }
+    if (zType === 'boss' || zType === 'brute') {
+      ctx.fillStyle = pal.visor;
+      ctx.fillRect(10 * sc, 10 * sc, half - 20 * sc, 6 * sc);
+    }
+
+    // 4) head / decayed skin [u:0.5..0.75, y:0..half]
+    const qW = size * 0.25;
+    ctx.fillStyle = pal.skin;
+    ctx.fillRect(half, 0, qW, half);
+    for (let i = 0; i < 45; i++) {
+      ctx.fillStyle = i % 2 ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.06)';
+      ctx.fillRect(half + hash01(i * 7.3) * qW, hash01(i * 13.7) * half, 5 * sc, 5 * sc);
+    }
+
+    // 5) visor / emissive eyes, pustules, claws, horns, chest core [u:0.75..1.0, y:0..half]
+    ctx.fillStyle = pal.visor;
+    ctx.fillRect(half + qW, 0, qW, half);
+    emCtx.fillStyle = pal.visor;
+    emCtx.fillRect(half + qW, 0, qW, half);
+
+    const map = new THREE.CanvasTexture(c);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.flipY = true;
+    map.anisotropy = aniso;
+    map.userData = { sharedAsset: true };
+
+    const emMap = new THREE.CanvasTexture(emC);
+    emMap.colorSpace = THREE.SRGBColorSpace;
+    emMap.flipY = true;
+    emMap.userData = { sharedAsset: true };
+
+    this.textureCache.set(`${key}|map`, map);
+    this.textureCache.set(`${key}|em`, emMap);
+
+    let mat;
+    if (perf) {
+      mat = new THREE.MeshLambertMaterial({
+        map,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveMap: emMap,
+        emissiveIntensity: zType === 'explosive' || zType === 'boss' ? 1.05 : 0.85,
+      });
+    } else {
+      const bumpKey = `weave_bump|${Math.min(256, texSize)}`;
+      if (!this.textureCache.has(bumpKey)) {
+        this.textureCache.set(bumpKey, createWeaveBumpTexture(Math.min(256, texSize)));
+      }
+      mat = new THREE.MeshStandardMaterial({
+        map,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveMap: emMap,
+        emissiveIntensity: zType === 'explosive' || zType === 'boss' ? 1.25 : 0.95,
+        roughness: zType === 'explosive' ? 0.52 : 0.80,
+        metalness: zType === 'brute' || zType === 'boss' ? 0.28 : 0.08,
+        bumpMap: this.textureCache.get(bumpKey),
+        bumpScale: 0.015,
+      });
+    }
+    mat.userData = { sharedAsset: true };
+    this.materialCache.set(key, mat);
+    return mat;
+  }
+
   getFpArmsMaterial(settings = {}, hw = {}) {
     const perf = Boolean(settings.performanceMode);
     const rawQ = Number(settings.textureQuality) || (perf ? 256 : 512);

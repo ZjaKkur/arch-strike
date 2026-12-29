@@ -16,7 +16,7 @@ import { computeWeaponStats } from '../weapons/attachmentCatalog.js';
 import { getWeaponConfig, getActiveLoadout, getState, addReward, getWeaponDisplayInfo } from '../state/gameState.js';
 import { PlayerController } from './playerController.js';
 import { CombatSystem } from './combatSystem.js';
-import { BotEntity, pickZombieTypeForWave } from './botAI.js';
+import { BotEntity, pickZombieTypeForWave, getSharedBotWeaponAsset, clearBotWeaponCache } from './botAI.js';
 import { ModeManager } from './modeManager.js';
 import { audio } from '../audio/audioEngine.js';
 import { disposeObject3D } from '../utils/dispose3d.js';
@@ -26,6 +26,86 @@ import { setupWorldLighting } from './lightingRig.js';
 import { FxPool } from './fxPool.js';
 import { assetManager } from '../assets/assetManager.js';
 import { Spring1D, Spring3D, Pendulum2D, solveTwoBoneIK, getWeaponMotionProfile } from '../utils/motion.js';
+
+function buildVariedBotWeaponPool(mapId = 'dust_arena', modeId = 'tdm') {
+  const seedStr = `${mapId}|${modeId}`;
+  let h = 2166136261;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  const rng = () => {
+    h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
+    return h / 4294967296;
+  };
+  const cats = ['ar', 'smg', 'shotgun', 'sniper', 'dmr', 'lmg', 'pistol'];
+  const buckets = new Map(cats.map((c) => [c, []]));
+  for (const w of WEAPON_CATALOG) {
+    const key = buckets.has(w.category) ? w.category : 'ar';
+    buckets.get(key).push(w.id);
+  }
+  for (const arr of buckets.values()) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = arr[i];
+      arr[i] = arr[j];
+      arr[j] = tmp;
+    }
+  }
+  const out = [];
+  let added = true;
+  while (added) {
+    added = false;
+    for (const c of cats) {
+      const arr = buckets.get(c);
+      if (arr.length > 0) {
+        out.push(arr.shift());
+        added = true;
+      }
+    }
+  }
+  return out.length > 0 ? out : ['m4a1'];
+}
+
+function createCarriedFlagClothMat(mainColor, accentColor) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(mainColor) },
+      uAccent: { value: new THREE.Color(accentColor) },
+    },
+    vertexShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying float vShade;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float pin = smoothstep(0.0, 1.0, uv.x);
+        float wave = sin(uv.x * 8.0 - uTime * 5.8 + uv.y * 1.6) * 0.035 * pin
+                   + sin(uv.x * 14.0 - uTime * 9.0) * 0.01 * pin;
+        p.z += wave;
+        p.y += cos(uv.x * 6.0 - uTime * 4.5) * 0.008 * pin;
+        vShade = 0.78 + 0.22 * cos(uv.x * 8.0 - uTime * 5.8);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform vec3 uAccent;
+      varying vec2 vUv;
+      varying float vShade;
+      void main() {
+        float stripe = step(0.42, vUv.y) * step(vUv.y, 0.58);
+        float border = max(step(vUv.y, 0.09), step(0.91, vUv.y));
+        float emblem = step(length(vec2((vUv.x - 0.36) * 1.35, vUv.y - 0.5)), 0.18);
+        vec3 col = mix(uColor, uAccent, clamp(stripe * 0.75 + border * 0.85 + emblem, 0.0, 1.0));
+        gl_FragColor = vec4(col * vShade, 1.0);
+      }
+    `,
+    side: THREE.DoubleSide,
+  });
+}
 
 function createMuzzleFlashGeometry() {
   const parts = [];
@@ -226,6 +306,17 @@ export class FpsEngine {
     this.dragLook = false;
     this.lastPointerX = 0;
     this.lastPointerY = 0;
+    this.contextLost = false;
+    this.contextLossCount = 0;
+    this.flashlightOn = false;
+    this.lastSlotIdx = 1;
+    this.droppedWeapons = [];
+    this.activeInteractPrompt = null;
+    this.emergencySupplyCooldown = 0;
+    this.lastShotDebug = null;
+    this.botResupplyTotal = 0;
+    this.botPickupTotal = 0;
+    this.vmCarriedFlag = null;
 
     this.bindInputs();
     this.resize();
@@ -299,6 +390,13 @@ export class FpsEngine {
       this.buildSlotEntry('melee', lo.melee),
     ];
     this.activeSlotIdx = 0;
+    this.lastSlotIdx = 1;
+    this.flashlightOn = Boolean(this.slots[0]?.stats?.hasFlashlight);
+    this.emergencySupplyCooldown = 0;
+    this.botResupplyTotal = 0;
+    this.botPickupTotal = 0;
+    this.lastShotDebug = null;
+    this.activeInteractPrompt = null;
     this.lethalState = { id: lo.lethal, def: EQUIPMENT_BY_ID[lo.lethal] || EQUIPMENT_BY_ID.f1_frag, count: 2 };
     this.tacticalState = { id: lo.tactical, def: EQUIPMENT_BY_ID[lo.tactical] || EQUIPMENT_BY_ID.flashbang, count: 2 };
 
@@ -377,7 +475,7 @@ export class FpsEngine {
       hw: this.hw,
     };
     const totalBots = Math.max(4, Math.min(20, s.botCount || 10));
-    const gunPool = ['m4a1', 'akm', 'mp5', 'scar_h', 'r700', 'p90', 'm16a4', 'r870', 'm249'];
+    const gunPool = buildVariedBotWeaponPool(this.mapData?.id || 'dust_arena', modeId);
 
     if (modeId === 'zombies') {
       for (let i = 0; i < zombieBots; i++) {
@@ -452,7 +550,7 @@ export class FpsEngine {
     for (let i = 0; i < half; i++) {
       const sp = this.mapData.teamSpawns.red[i % this.mapData.teamSpawns.red.length];
       const b = new BotEntity(half + i, {
-        team: 'red', weaponId: gunPool[(i + 2) % gunPool.length], difficulty: s.botDifficulty, ...commonOpts,
+        team: 'red', weaponId: gunPool[(half - 1 + i) % gunPool.length], difficulty: s.botDifficulty, ...commonOpts,
       });
       b.spawnAt(sp[0], sp[1] || 0, sp[2]);
       this.scene.add(b.mesh);
@@ -460,11 +558,11 @@ export class FpsEngine {
     }
   }
 
-  spawnZombie(wave) {
+  spawnZombie(wave, forceType = null) {
     const s = this.state.settings;
     const shadowMode = s.shadows || 'off';
     const castShadows = shadowMode === 'low' || shadowMode === 'medium' || shadowMode === 'high';
-    const zType = pickZombieTypeForWave(wave);
+    const zType = forceType || pickZombieTypeForWave(wave);
     const waveMult = 1 + (wave - 1) * 0.22;
     const b = new BotEntity(Math.floor(Math.random() * 100000), {
       name: zType === 'boss' ? 'JEFE ZOMBIE' : zType === 'brute' ? 'Bruto' : zType === 'explosive' ? 'Explosivo' : zType === 'runner' ? 'Corredor' : 'Zombie',
@@ -482,8 +580,10 @@ export class FpsEngine {
     const list = this.mapData.teamSpawns.red;
     const sp = list[Math.floor(Math.random() * list.length)];
     b.spawnAt(sp[0] + (Math.random() - 0.5) * 4, sp[1] || 0, sp[2] + (Math.random() - 0.5) * 4);
+    if (this.thermalActive) b.setThermalHighlight(true, this.thermalBotMat);
     this.scene.add(b.mesh);
     this.bots.push(b);
+    return b;
   }
 
   ensureFpArms() {
@@ -532,8 +632,89 @@ export class FpsEngine {
     return this.vmArms;
   }
 
+  ensureVmCarriedFlag(team = 'red') {
+    if (this.vmCarriedFlag && this.vmCarriedFlag.userData.team === team) return this.vmCarriedFlag;
+    if (this.vmCarriedFlag) {
+      this.vmScene.remove(this.vmCarriedFlag);
+      disposeObject3D(this.vmCarriedFlag);
+      this.vmCarriedFlag = null;
+    }
+    const g = new THREE.Group();
+    g.userData = { team };
+    g.position.set(-0.46, -0.44, -0.68);
+    g.rotation.set(0.10, 0.22, 0.14);
+
+    const poleMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.28, metalness: 0.85 });
+    const gripMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.82, metalness: 0.18 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#d4af37', roughness: 0.26, metalness: 0.88 });
+
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, 0.84, 8), poleMat);
+    pole.position.y = 0.28;
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.18, 8), gripMat);
+    grip.position.y = 0.0;
+    const collarA = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.022, 8), brassMat);
+    collarA.position.y = 0.44;
+    const collarB = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.022, 8), brassMat);
+    collarB.position.y = 0.66;
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.024, 10, 8), brassMat);
+    finial.position.y = 0.71;
+
+    const clothGeo = new THREE.PlaneGeometry(0.38, 0.24, 12, 4);
+    clothGeo.translate(0.19, 0, 0);
+    const mainCol = team === 'blue' ? '#2563eb' : '#dc2626';
+    const accCol = team === 'blue' ? '#38bdf8' : '#fde047';
+    const clothMat = createCarriedFlagClothMat(mainCol, accCol);
+    const cloth = new THREE.Mesh(clothGeo, clothMat);
+    cloth.position.set(0.012, 0.55, 0);
+    g.userData.clothMat = clothMat;
+
+    g.add(pole, grip, collarA, collarB, finial, cloth);
+    g.visible = false;
+    this.vmScene.add(g);
+    this.vmCarriedFlag = g;
+    return g;
+  }
+
+  syncFlashlightIntensity() {
+    const w = this.getActiveWeapon();
+    const on = Boolean(this.flashlightOn && this.player?.alive);
+    if (this.flashlight) {
+      this.flashlight.intensity = on ? (w?.stats?.hasFlashlight ? 4.0 : 3.2) : 0;
+    }
+    if (this.vmWeaponMesh) {
+      this.vmWeaponMesh.traverse((o) => {
+        if (!o.isMesh || !o.material) return;
+        const m = o.material;
+        if (m.name === 'mat_fl_lens' && m.emissive) {
+          m.emissive.set(on ? '#fef9c3' : '#1e293b');
+          m.emissiveIntensity = on ? 1.8 : 0.1;
+        }
+      });
+    }
+  }
+
+  toggleFlashlight() {
+    if (!this.player?.alive || this.paused) return;
+    this.flashlightOn = !this.flashlightOn;
+    this.syncFlashlightIntensity();
+    audio.playUiClick();
+    this.notify(this.flashlightOn ? 'LINTERNA TÁCTICA: ENCENDIDA' : 'LINTERNA TÁCTICA: APAGADA');
+  }
+
+  quickSwitchLastWeapon() {
+    if (!this.player?.alive || this.paused || this.slots.length < 2) return;
+    const target = (this.lastSlotIdx !== this.activeSlotIdx && this.slots[this.lastSlotIdx])
+      ? this.lastSlotIdx
+      : (this.activeSlotIdx === 0 ? 1 : 0);
+    this.equipSlot(target);
+    if (this.wheelOpen) this.closeWeaponWheel(false);
+  }
+
   equipSlot(idx, silent = false) {
     if (idx < 0 || idx >= this.slots.length) return;
+    if (idx !== this.activeSlotIdx && this.slots[this.activeSlotIdx]) {
+      this.lastSlotIdx = this.activeSlotIdx;
+    }
     const nextEntry = this.slots[idx];
     const nextProf = getWeaponMotionProfile(nextEntry.def);
     this.activeSlotIdx = idx;
@@ -587,9 +768,7 @@ export class FpsEngine {
     this.muzzleFlashMesh.visible = false;
     this.vmWeaponMesh.add(this.muzzleFlashMesh);
 
-    if (this.flashlight) {
-      this.flashlight.intensity = entry.stats?.hasFlashlight ? 3.2 : 0;
-    }
+    this.syncFlashlightIntensity();
 
     this.vmScene.add(this.vmGroup);
     this.ensureFpArms();
@@ -692,6 +871,12 @@ export class FpsEngine {
       this.fxPool = null;
     }
     if (this.mode) this.mode.dispose();
+    for (const d of this.droppedWeapons) {
+      this.scene.remove(d.group);
+      disposeObject3D(d.group);
+    }
+    this.droppedWeapons = [];
+    this.activeInteractPrompt = null;
     this.vmScene.environment = null;
     if (this.lightingRig) {
       this.lightingRig.dispose();
@@ -715,8 +900,14 @@ export class FpsEngine {
       disposeObject3D(this.vmArms.group);
       this.vmArms = null;
     }
+    if (this.vmCarriedFlag) {
+      this.vmScene.remove(this.vmCarriedFlag);
+      disposeObject3D(this.vmCarriedFlag);
+      this.vmCarriedFlag = null;
+    }
     if (this.flashlight) this.flashlight.intensity = 0;
     this.bots = [];
+    clearBotWeaponCache();
   }
 
   setThermalOverlay(enabled) {
@@ -799,6 +990,255 @@ export class FpsEngine {
       }
     }
     return killed;
+  }
+
+  spawnDroppedWeapon(weaponId, pos, mag = null, reserve = null) {
+    const wDef = WEAPON_BY_ID[weaponId];
+    if (!wDef || !pos) return null;
+    // Cap at 10 active drops FIFO
+    while (this.droppedWeapons.length >= 10) {
+      const old = this.droppedWeapons.shift();
+      this.scene.remove(old.group);
+      disposeObject3D(old.group);
+    }
+    const wAsset = getSharedBotWeaponAsset(wDef.id, this.state.settings.performanceMode);
+    const group = new THREE.Group();
+    const gun = new THREE.Mesh(wAsset.geo, wAsset.mat);
+    gun.position.y = 0.42;
+    gun.rotation.z = Math.PI * 0.14;
+    gun.scale.setScalar(1.08);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.56, 18),
+      new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.06;
+    group.add(gun, ring);
+    group.position.set(pos.x, pos.y || 0, pos.z);
+    this.scene.add(group);
+
+    const defMag = wDef.stats.magSize || 20;
+    const defRes = wDef.stats.reserve || defMag * 3;
+    const entry = {
+      id: Math.random(),
+      weaponId: wDef.id,
+      name: wDef.name,
+      slot: wDef.slot === 'secondary' ? 'secondary' : 'primary',
+      mag: mag !== null ? Math.max(1, Math.min(defMag, Math.round(mag))) : Math.max(1, Math.round(defMag * 0.75)),
+      reserve: reserve !== null ? Math.max(defMag, Math.min(defRes, Math.round(reserve))) : Math.max(defMag, Math.round(defRes * 0.6)),
+      group,
+      gun,
+      ring,
+      pos: new THREE.Vector3(pos.x, pos.y || 0, pos.z),
+      life: 28,
+    };
+    this.droppedWeapons.push(entry);
+    return entry;
+  }
+
+  updateDroppedWeapons(dt) {
+    for (let i = this.droppedWeapons.length - 1; i >= 0; i--) {
+      const d = this.droppedWeapons[i];
+      d.life -= dt;
+      d.gun.rotation.y += dt * 1.4;
+      d.gun.position.y = 0.40 + Math.sin(d.life * 3.0 + i) * 0.06;
+      if (d.life <= 0) {
+        this.scene.remove(d.group);
+        disposeObject3D(d.group);
+        this.droppedWeapons.splice(i, 1);
+      }
+    }
+  }
+
+  updateInteractPrompt() {
+    this.activeInteractPrompt = null;
+    if (!this.player?.alive) return;
+
+    // 1) Nearest dropped weapon (< 2.5m)
+    let bestDrop = null;
+    let bestDropD = 2.5;
+    for (const d of this.droppedWeapons) {
+      const dist = Math.hypot(this.player.pos.x - d.pos.x, this.player.pos.z - d.pos.z);
+      if (dist < bestDropD) {
+        bestDropD = dist;
+        bestDrop = d;
+      }
+    }
+    if (bestDrop) {
+      this.activeInteractPrompt = {
+        kind: 'weapon_drop',
+        drop: bestDrop,
+        label: bestDrop.name,
+        text: `Pulsa [E] — Recoger ${bestDrop.name} (${bestDrop.mag}/${bestDrop.reserve})`,
+      };
+      return;
+    }
+
+    // 2) Supply station in ALL modes (< 3.2m)
+    const sups = this.mode?.supplyStations || [];
+    for (const st of sups) {
+      const dist = Math.hypot(this.player.pos.x - st.x, this.player.pos.z - st.z);
+      if (dist < 3.2) {
+        const totalAmmo = this.slots.reduce((acc, sl) => acc + (sl.slot !== 'melee' ? (sl.mag + sl.reserve) : 0), 0);
+        const emergency = totalAmmo <= 6 && (this.mode?.playerPoints || 0) < 150 && this.emergencySupplyCooldown <= 0;
+        this.activeInteractPrompt = {
+          kind: 'supply',
+          station: st,
+          emergency,
+          cost: emergency ? 0 : 150,
+          label: st.label || 'Suministros',
+          text: emergency
+            ? `Pulsa [E] — ${st.label || 'Suministros'} (Recarga de emergencia GRATIS)`
+            : `Pulsa [E] — ${st.label || 'Suministros'} (150 pts: Munición + Equipo)`,
+        };
+        return;
+      }
+    }
+
+    // 3) Zombie stations (< 3.4m)
+    if (this.mode?.modeId === 'zombies' && this.mode.interactPrompt) {
+      const st = this.mode.interactPrompt;
+      this.activeInteractPrompt = {
+        kind: 'zombie_station',
+        station: st,
+        label: st.label,
+        cost: st.cost,
+        text: `Pulsa [E] — ${st.label} (${st.cost} pts)`,
+      };
+    }
+  }
+
+  tryInteract() {
+    this.updateInteractPrompt();
+    const p = this.activeInteractPrompt;
+    if (!p) return false;
+    if (p.kind === 'weapon_drop') {
+      const drop = p.drop;
+      const idx = this.droppedWeapons.indexOf(drop);
+      if (idx < 0) return false;
+      const targetSlotIdx = this.getActiveWeapon()?.slot === 'melee'
+        ? (drop.slot === 'secondary' ? 1 : 0)
+        : this.activeSlotIdx;
+      const prev = this.slots[targetSlotIdx];
+      const nextEntry = this.buildSlotEntry(targetSlotIdx === 1 ? 'secondary' : 'primary', drop.weaponId);
+      nextEntry.mag = Math.min(nextEntry.stats.magSize, Math.max(1, drop.mag));
+      nextEntry.reserve = Math.min(nextEntry.stats.reserve, Math.max(nextEntry.stats.magSize, drop.reserve));
+      const dropPos = drop.pos.clone();
+      this.scene.remove(drop.group);
+      disposeObject3D(drop.group);
+      this.droppedWeapons.splice(idx, 1);
+
+      if (prev && prev.slot !== 'melee') {
+        this.spawnDroppedWeapon(prev.id, dropPos, prev.mag, prev.reserve);
+      }
+      this.slots[targetSlotIdx] = nextEntry;
+      this.equipSlot(targetSlotIdx, false);
+      audio.playPickup();
+      this.notify(`RECOGIÓ ${nextEntry.def.name} (${nextEntry.mag}/${nextEntry.reserve})`);
+      this.updateInteractPrompt();
+      return true;
+    }
+    if (p.kind === 'supply') {
+      if (p.emergency) {
+        this.emergencySupplyCooldown = 12;
+        for (const sl of this.slots) {
+          if (sl.slot !== 'melee') {
+            sl.mag = sl.stats.magSize;
+            sl.reserve = Math.max(sl.reserve, Math.round(sl.stats.reserve * 0.5));
+          }
+        }
+        audio.playPickup();
+        this.notify('¡RECARGA DE EMERGENCIA COMPLETADA!');
+        this.updateInteractPrompt();
+        return true;
+      }
+      if ((this.mode?.playerPoints || 0) < 150) {
+        this.notify('Necesitas 150 pts para reabastecerte');
+        audio.playEmpty();
+        return false;
+      }
+      this.mode.playerPoints -= 150;
+      for (const sl of this.slots) {
+        if (sl.slot !== 'melee') {
+          sl.mag = sl.stats.magSize;
+          sl.reserve = sl.stats.reserve;
+        }
+      }
+      this.lethalState.count = Math.min(3, this.lethalState.count + 1);
+      this.tacticalState.count = Math.min(3, this.tacticalState.count + 1);
+      audio.playPickup();
+      this.notify('¡SUMINISTROS: Munición máxima + equipo!');
+      this.updateInteractPrompt();
+      return true;
+    }
+    if (p.kind === 'zombie_station') {
+      this.tryInteractStation();
+      return true;
+    }
+    return false;
+  }
+
+  getBotSupplyOrWeaponGoal(bot) {
+    let best = null;
+    let bestD = 32;
+    for (const d of this.droppedWeapons) {
+      const dist = Math.hypot(d.pos.x - bot.pos.x, d.pos.z - bot.pos.z);
+      if (dist < bestD) {
+        bestD = dist;
+        best = { kind: 'drop', x: d.pos.x, z: d.pos.z, drop: d };
+      }
+    }
+    const sups = this.mode?.supplyStations || [];
+    for (const st of sups) {
+      const dist = Math.hypot(st.x - bot.pos.x, st.z - bot.pos.z);
+      if (dist < bestD) {
+        bestD = dist;
+        best = { kind: 'station', x: st.x, z: st.z, station: st };
+      }
+    }
+    return best;
+  }
+
+  tryBotPickupWeapon(bot) {
+    for (let i = 0; i < this.droppedWeapons.length; i++) {
+      const d = this.droppedWeapons[i];
+      if (Math.hypot(d.pos.x - bot.pos.x, d.pos.z - bot.pos.z) < 2.8) {
+        bot.setWeapon(d.weaponId, this.state.settings.performanceMode);
+        this.scene.remove(d.group);
+        disposeObject3D(d.group);
+        this.droppedWeapons.splice(i, 1);
+        this.botPickupTotal += 1;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  tryBotResupply(bot) {
+    const sups = this.mode?.supplyStations || [];
+    for (const st of sups) {
+      if (Math.hypot(st.x - bot.pos.x, st.z - bot.pos.z) < 3.4) {
+        bot.refillAmmo();
+        this.botResupplyTotal += 1;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  computeMuzzleWorldPosition(_dir) {
+    const camFov = Math.max(20, this.camera.fov || 86);
+    const vmFov = Math.max(20, this.vmCamera.fov || 62);
+    const fovRatio = Math.tan(THREE.MathUtils.degToRad(camFov * 0.5)) / Math.tan(THREE.MathUtils.degToRad(vmFov * 0.5));
+    const mp = (this.vmWeaponMesh?.userData?.muzzlePoint || new THREE.Vector3(0, 0.02, -0.5)).clone();
+    if (this.vmGroup && this.vmWeaponMesh) {
+      this.vmGroup.updateMatrixWorld(true);
+      this.vmWeaponMesh.localToWorld(mp);
+    }
+    const cz = Math.min(-0.28, mp.z);
+    const camOffset = new THREE.Vector3(mp.x * fovRatio, mp.y * fovRatio, cz);
+    const muzzleWorld = camOffset.clone().applyQuaternion(this.camera.quaternion).add(this.camera.position);
+    return { muzzleWorld, camOffset };
   }
 
   tryInteractStation() {
@@ -946,10 +1386,15 @@ export class FpsEngine {
     if (!w.stats.isSuppressed) this.muzzleFlashTimer = 0.045;
     audio.playShot(w.def.category, w.stats.isSuppressed, false);
 
-    // Compute world muzzle & ejection port positions from camera + viewmodel offset
-    const muzzleWorld = this.camera.position.clone()
-      .addScaledVector(dir, 0.9)
-      .add(new THREE.Vector3(0, -0.14, 0));
+    // Compute accurate world muzzle & camera-relative offset from weapon muzzle_point
+    const { muzzleWorld, camOffset } = this.computeMuzzleWorldPosition(dir);
+    this.lastShotDebug = {
+      camOffset: { x: +camOffset.x.toFixed(4), y: +camOffset.y.toFixed(4), z: +camOffset.z.toFixed(4) },
+      muzzleWorld: { x: +muzzleWorld.x.toFixed(3), y: +muzzleWorld.y.toFixed(3), z: +muzzleWorld.z.toFixed(3) },
+      cameraPos: { x: +this.camera.position.x.toFixed(3), y: +this.camera.position.y.toFixed(3), z: +this.camera.position.z.toFixed(3) },
+      sprinting: Boolean(this.player.sprinting),
+      adsBlend: +this.adsBlend.toFixed(3),
+    };
 
     if (this.fxPool && this.vmWeaponMesh && this.vmGroup) {
       const sc = this.vmScratch;
@@ -974,11 +1419,18 @@ export class FpsEngine {
       stats: w.stats,
       weaponDef: w.def,
       muzzleWorld,
+      muzzleCamOffset: camOffset,
       bots: this.bots,
+      player: this.player,
       isAds: this.isAds,
       moving: this.player.speed > 2.5,
       crouching: this.player.crouching,
-      onHitBot: (bot, dmg, head) => this.handleHitBot(bot, dmg, head, displayWeaponName, true),
+      onHitBot: (bot, dmg, head, wName) => this.handleHitBot(bot, dmg, head, wName || displayWeaponName, true),
+      onPlayerDamage: (dmg, fromPos) => {
+        if (this.player.takeDamage(dmg, fromPos)) {
+          this.mode.onKill({ victimIsPlayer: true, victimPos: this.player.pos });
+        }
+      },
     });
 
     if (w.mag <= 0 && w.reserve > 0) this.tryReload();
@@ -1044,9 +1496,11 @@ export class FpsEngine {
           this.inspectTimer = this.inspectDuration;
         }
       }
-      else if (e.code === 'KeyG' || e.code === 'KeyQ') this.throwGadget('lethal');
-      else if (e.code === 'KeyF' || e.code === 'KeyV') this.throwGadget('tactical');
-      else if (e.code === 'KeyE') this.tryInteractStation();
+      else if (e.code === 'KeyG') this.throwGadget('lethal');
+      else if (e.code === 'KeyL') this.throwGadget('tactical');
+      else if (e.code === 'KeyF') this.toggleFlashlight();
+      else if (e.code === 'KeyQ') this.quickSwitchLastWeapon();
+      else if (e.code === 'KeyE') this.tryInteract();
       else if (e.code === 'Digit5') this.activateStreak('uav');
       else if (e.code === 'Digit6') this.activateStreak('mortar_drone');
       else if (e.code === 'Digit7') this.activateStreak('ac130');
@@ -1135,6 +1589,14 @@ export class FpsEngine {
       this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
     };
     this.onResize = () => this.resize();
+    this.onContextLost = (e) => {
+      e.preventDefault();
+      this.contextLost = true;
+      this.contextLossCount += 1;
+    };
+    this.onContextRestored = () => {
+      this.contextLost = false;
+    };
 
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -1145,6 +1607,8 @@ export class FpsEngine {
     window.addEventListener('contextmenu', this.onContext);
     document.addEventListener('pointerlockchange', this.onPtrLock);
     window.addEventListener('resize', this.onResize);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored, false);
   }
 
   activateStreak(id) {
@@ -1353,6 +1817,7 @@ export class FpsEngine {
     this.bannerTimer = Math.max(0, this.bannerTimer - dt);
     this.drawTimer = Math.max(0, this.drawTimer - dt);
     this.sprintFireSuppressTimer = Math.max(0, this.sprintFireSuppressTimer - dt);
+    this.emergencySupplyCooldown = Math.max(0, this.emergencySupplyCooldown - dt);
     if (this.firing || this.isAds || this.reloading) {
       this.inspectTimer = 0;
     } else if (this.inspectTimer > 0) {
@@ -1381,6 +1846,7 @@ export class FpsEngine {
       const pool = this.mode.modeId === 'ffa' ? this.mapData.ffaSpawns : this.mapData.teamSpawns.blue;
       const sp = this.pickBestSpawn(pool);
       this.player.spawnAt(sp[0], sp[1] || 0, sp[2], 0, 0);
+      this.syncFlashlightIntensity();
       for (const sl of this.slots) {
         if (sl.slot !== 'melee') sl.mag = sl.stats.magSize;
       }
@@ -1435,6 +1901,7 @@ export class FpsEngine {
     this.combat.update(dt, {
       bots: this.bots,
       player: this.player,
+      camera: this.camera,
       cameraPos: this.camera.position,
       onHitBot: (b, d, h, wn) => this.handleHitBot(b, d, h, wn, true),
       onPlayerDamage: (dmg, fromPos) => {
@@ -1451,6 +1918,12 @@ export class FpsEngine {
       brMode: this.mode.modeId === 'battle_royale',
       hasLineOfSight: (a, b, checkSmoke) => this.combat.hasLineOfSight(a, b, checkSmoke),
       getModeGoal: (bot) => this.mode.getModeGoalForBot(bot),
+      getBotSupplyOrWeaponGoal: (bot) => this.getBotSupplyOrWeaponGoal(bot),
+      tryBotPickupWeapon: (bot) => this.tryBotPickupWeapon(bot),
+      tryBotResupply: (bot) => this.tryBotResupply(bot),
+      onBotEliminated: (bot) => {
+        if (bot.weaponId) this.spawnDroppedWeapon(bot.weaponId, bot.pos);
+      },
       findTarget: (bot) => this.findBotTarget(bot),
       botShoot: (bot, target) => this.botShoot(bot, target),
       applyZombieHit: (z, target) => {
@@ -1526,6 +1999,10 @@ export class FpsEngine {
       onSpawnZombie: (wave) => this.spawnZombie(wave),
     });
 
+    // Update dropped weapon pickups & unified [E] prompt
+    this.updateDroppedWeapons(dt);
+    this.updateInteractPrompt();
+
     // Killfeed decay
     for (let i = this.killfeed.length - 1; i >= 0; i--) {
       this.killfeed[i].t -= dt;
@@ -1582,6 +2059,27 @@ export class FpsEngine {
     const isHiddenForScope = Boolean(isScoped && this.adsBlend > 0.78);
     this.vmWeaponMesh.visible = !isHiddenForScope;
     if (this.vmArms) this.vmArms.group.visible = !isHiddenForScope;
+
+    // First-person carried CTF flag on left side (no gray world flag artifact!)
+    const carryingRed = Boolean(
+      this.mode?.modeId === 'ctf'
+      && this.mode.flags?.red?.carrier === 'player'
+      && this.player?.alive
+    );
+    if (carryingRed) {
+      const flObj = this.ensureVmCarriedFlag('red');
+      flObj.visible = !isHiddenForScope;
+      flObj.position.set(
+        -0.46 + Math.cos(this.bobTime * 0.5) * 0.012,
+        -0.44 + Math.abs(Math.sin(this.bobTime)) * 0.018,
+        -0.68
+      );
+      if (flObj.userData?.clothMat?.uniforms?.uTime) {
+        flObj.userData.clothMat.uniforms.uTime.value = this.mode.animTime || 0;
+      }
+    } else if (this.vmCarriedFlag) {
+      this.vmCarriedFlag.visible = false;
+    }
 
     const prof = getWeaponMotionProfile(w?.def);
     const family = this.vmWeaponMesh.userData.weaponFamily || prof.id;
@@ -2135,6 +2633,7 @@ export class FpsEngine {
   }
 
   render() {
+    if (this.contextLost) return;
     // Single reset per frame so renderer.info reports TRUE multipass totals (shadows + world + viewmodel + post)
     this.renderer.info.reset();
 
@@ -2204,6 +2703,7 @@ export class FpsEngine {
       reserve: w?.reserve ?? 0,
       reloading: this.reloading,
       pap: Boolean(w?.pap),
+      flashlightOn: Boolean(this.flashlightOn),
       lethal: { name: this.lethalState.def.name, count: this.lethalState.count },
       tactical: { name: this.tacticalState.def.name, count: this.tacticalState.count },
       streak: this.mode.streak,
@@ -2217,12 +2717,22 @@ export class FpsEngine {
       timeLeft: this.mode.matchTimeLeft,
       brAlive: this.mode.brAliveCount,
       stormRadius: this.mode.storm?.radius || 0,
+      stormPhase: this.mode.storm ? (this.mode.storm.phase + 1) : 1,
+      stormState: this.mode.storm?.state || 'idle',
+      stormPhaseTimer: this.mode.storm?.phaseTimer || 0,
       stormCenter: this.mode.storm ? { x: this.mode.storm.center.x, z: this.mode.storm.center.z } : null,
       zombieWave: this.mode.zombieWave,
       perks: Array.from(this.mode.playerPerks),
       instaKill: this.mode.instaKillTimer > 0,
       doublePoints: this.mode.doublePointsTimer > 0,
-      interactPrompt: this.mode.interactPrompt,
+      interactPrompt: this.activeInteractPrompt ? {
+        kind: this.activeInteractPrompt.kind,
+        label: this.activeInteractPrompt.label,
+        cost: this.activeInteractPrompt.cost ?? 0,
+        emergency: Boolean(this.activeInteractPrompt.emergency),
+        text: this.activeInteractPrompt.text,
+      } : null,
+      supplyStations: (this.mode.supplyStations || []).map((st) => ({ x: st.x, z: st.z })),
       zones: this.mode.zones.map((z) => ({ id: z.id, x: z.x, z: z.z, owner: z.owner, progress: z.progress })),
       flags: this.mode.flags.blue ? {
         blue: {
@@ -2296,19 +2806,33 @@ export class FpsEngine {
     let alive = 0;
     let skinnedGlbCount = 0;
     let activeMixers = 0;
+    let zombieSkinnedGlbCount = 0;
+    let zombieActiveMixers = 0;
     let thermalHighlightedMeshes = 0;
     let sampleAnimTime = null;
+    let sampleZombieAnimTime = null;
+    const zombieTypesPresent = new Set();
+    const botWeaponSet = new Set();
     const lodCounts = { 0: 0, 1: 0, 2: 0 };
 
     for (const b of this.bots) {
       if (b.alive) alive += 1;
+      if (!b.isZombie && b.weaponId) botWeaponSet.add(b.weaponId);
+      if (b.isZombie && b.alive) zombieTypesPresent.add(b.zombieType);
       if (b.rig?.isSkinnedGlb) {
         skinnedGlbCount += 1;
+        if (b.isZombie) zombieSkinnedGlbCount += 1;
         lodCounts[b.rig.currentLod] = (lodCounts[b.rig.currentLod] || 0) + 1;
       }
       if (b.rig?.mixer) {
         activeMixers += 1;
-        if (b.alive && !b.isZombie && sampleAnimTime === null) {
+        if (b.isZombie) {
+          zombieActiveMixers += 1;
+          if (b.alive && sampleZombieAnimTime === null) {
+            const zAct = b.rig.actions?.[b.rig.activeLoco] || b.rig.actions?.idle;
+            if (zAct) sampleZombieAnimTime = +zAct.time.toFixed(4);
+          }
+        } else if (b.alive && sampleAnimTime === null) {
           const act = b.rig.actions?.[b.rig.activeLoco] || b.rig.actions?.idle;
           if (act) sampleAnimTime = +act.time.toFixed(4);
         }
@@ -2322,6 +2846,8 @@ export class FpsEngine {
 
     const activeDisplay = getWeaponDisplayInfo(w?.def, w?.config);
     const prof = getWeaponMotionProfile(w?.def);
+    const barrels = this.mapData?.explosiveBarrels || [];
+    const barrelsAlive = barrels.filter((bar) => bar.alive).length;
     return {
       activeWeaponId: w?.id || null,
       weaponFamily: this.vmWeaponMesh?.userData?.weaponFamily || null,
@@ -2344,6 +2870,27 @@ export class FpsEngine {
       sprintPoseBlend: +this.sprintPoseBlend.toFixed(4),
       inspectTimer: +this.inspectTimer.toFixed(4),
       thermalActive: this.thermalActive,
+      flashlightOn: Boolean(this.flashlightOn),
+      flashlightIntensity: this.flashlight ? +this.flashlight.intensity.toFixed(2) : 0,
+      lastSlotIdx: this.lastSlotIdx,
+      lastShotDebug: this.lastShotDebug,
+      ctfCarry: this.mode?.flags?.red ? {
+        playerCarrying: this.mode.flags.red.carrier === 'player',
+        worldRedFlagVisible: Boolean(this.mode.flags.red.mesh?.visible),
+        vmFlagVisible: Boolean(this.vmCarriedFlag?.visible),
+      } : null,
+      droppedWeaponsCount: this.droppedWeapons.length,
+      supplyStationsCount: this.mode?.supplyStations?.length || 0,
+      barrelsAlive,
+      barrelsTotal: barrels.length,
+      storm: this.mode?.storm ? {
+        phase: this.mode.storm.phase + 1,
+        state: this.mode.storm.state,
+        radius: +this.mode.storm.radius.toFixed(2),
+        startRadius: +(this.mode.storm.startRadius || 0).toFixed(2),
+        phaseTimer: +this.mode.storm.phaseTimer.toFixed(2),
+        damagePerSec: this.mode.storm.damagePerSec,
+      } : null,
       fxActive: this.fxPool?.getActiveCounts() || null,
       mapId: this.mapData?.id || null,
       hasDustParticles: Boolean(this.mapData?.dustParticles),
@@ -2356,6 +2903,14 @@ export class FpsEngine {
         alive,
         skinnedGlbCount,
         activeMixers,
+        zombieSkinnedGlbCount,
+        zombieActiveMixers,
+        zombieTypesPresent: Array.from(zombieTypesPresent),
+        sampleZombieAnimTime,
+        botWeaponsDistinct: botWeaponSet.size,
+        botWeaponIds: Array.from(botWeaponSet),
+        botResupplyTotal: this.botResupplyTotal,
+        botPickupTotal: this.botPickupTotal,
         lodCounts,
         thermalHighlightedMeshes,
         sampleAnimTime,
@@ -2363,13 +2918,39 @@ export class FpsEngine {
     };
   }
 
-  setDebugPose({ x, y, z, yaw, pitch, faceEnemy = false, placeEnemyAhead = null, spawnExplosionAhead = false } = {}) {
+  setDebugPose({ x, y, z, yaw, pitch, faceEnemy = false, placeEnemyAhead = null, spawnExplosionAhead = false, spawnAllZombieTypes = false } = {}) {
     if (!this.player) return null;
     if (typeof x === 'number') this.player.pos.x = x;
     if (typeof y === 'number') this.player.pos.y = y;
     if (typeof z === 'number') this.player.pos.z = z;
     if (typeof yaw === 'number') this.player.yaw = yaw;
     if (typeof pitch === 'number') this.player.pitch = pitch;
+
+    if (spawnAllZombieTypes && this.mode?.modeId === 'zombies') {
+      for (let i = this.bots.length - 1; i >= 0; i--) {
+        if (this.bots[i].isZombie) {
+          this.scene.remove(this.bots[i].mesh);
+          disposeObject3D(this.bots[i].mesh);
+          this.bots.splice(i, 1);
+        }
+      }
+      const fwdX = -Math.sin(this.player.yaw);
+      const fwdZ = -Math.cos(this.player.yaw);
+      const rightX = Math.cos(this.player.yaw);
+      const rightZ = -Math.sin(this.player.yaw);
+      const types = ['walker', 'runner', 'brute', 'explosive', 'boss'];
+      types.forEach((zt, idx) => {
+        const zb = this.spawnZombie(5, zt);
+        const lat = (idx - 2) * 2.15;
+        const dist = 7.5 + (idx === 2 || idx === 4 ? 0.6 : 0);
+        const zx = this.player.pos.x + fwdX * dist + rightX * lat;
+        const zz = this.player.pos.z + fwdZ * dist + rightZ * lat;
+        zb.yaw = this.player.yaw + Math.PI;
+        zb.spawnAt(zx, this.player.pos.y, zz);
+        zb.currentSpeed = zt === 'runner' ? 5.2 : 2.1;
+        if (this.thermalActive) zb.setThermalHighlight(true, this.thermalBotMat);
+      });
+    }
 
     if (placeEnemyAhead && Number.isFinite(placeEnemyAhead.dist)) {
       const enemy = this.bots.find((b) => b.alive && !b.isZombie && b.team !== 'blue');
@@ -2422,7 +3003,10 @@ export class FpsEngine {
     window.removeEventListener('contextmenu', this.onContext);
     document.removeEventListener('pointerlockchange', this.onPtrLock);
     window.removeEventListener('resize', this.onResize);
+    if (this.onContextLost) this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost, false);
+    if (this.onContextRestored) this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored, false);
     this.renderer.dispose();
+    try { this.renderer.forceContextLoss?.(); } catch (_e) { /* ignore */ }
     if (this.renderer.domElement.parentNode) {
       this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);
     }

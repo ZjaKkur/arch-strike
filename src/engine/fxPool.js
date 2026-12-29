@@ -182,18 +182,18 @@ export class FxPool {
     return Math.min(1.0, (this.budget / 64) * this.mult);
   }
 
-  spawnTracer(from, to, color = '#fde68a', dur = 0.08) {
+  spawnTracer(from, to, color = '#fde68a', dur = 0.08, camOffset = null) {
     const dist = from.distanceTo(to);
     if (dist < 0.45) return;
     if (this.tracers.length >= MAX_TRACERS) this.tracers.shift();
     this.tracers.push({
-      mx: (from.x + to.x) * 0.5,
-      my: (from.y + to.y) * 0.5,
-      mz: (from.z + to.z) * 0.5,
-      dx: (to.x - from.x) / dist,
-      dy: (to.y - from.y) / dist,
-      dz: (to.z - from.z) / dist,
-      len: dist,
+      fx: from.x,
+      fy: from.y,
+      fz: from.z,
+      tx: to.x,
+      ty: to.y,
+      tz: to.z,
+      camOffset: camOffset ? { x: camOffset.x, y: camOffset.y, z: camOffset.z } : null,
       color,
       life: dur,
       maxLife: dur,
@@ -339,7 +339,9 @@ export class FxPool {
     this.spawnWallSparks(pos, Math.max(4, Math.round(14 * bScale)), '#f97316');
   }
 
-  update(dt, cameraPos = null) {
+  update(dt, cameraOrPos = null) {
+    const camObj = cameraOrPos && cameraOrPos.isCamera ? cameraOrPos : null;
+    const cameraPos = camObj ? camObj.position : cameraOrPos;
     // 1) Tracers
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];
@@ -352,10 +354,35 @@ export class FxPool {
     for (let i = 0; i < this.tracers.length; i++) {
       const t = this.tracers[i];
       const r = Math.max(0.05, t.life / t.maxLife);
-      _pos.set(t.mx, t.my, t.mz);
-      _dir.set(t.dx, t.dy, t.dz);
+      const progress = 1 - Math.max(0, t.life / t.maxLife);
+      const tailT = Math.min(0.55, progress * 0.55);
+      let fx = t.fx;
+      let fy = t.fy;
+      let fz = t.fz;
+      if (t.camOffset && camObj) {
+        _pos.set(t.camOffset.x, t.camOffset.y, t.camOffset.z).applyQuaternion(camObj.quaternion).add(camObj.position);
+        fx = _pos.x;
+        fy = _pos.y;
+        fz = _pos.z;
+      }
+      const rx = t.tx - fx;
+      const ry = t.ty - fy;
+      const rz = t.tz - fz;
+      const dist = Math.hypot(rx, ry, rz);
+      if (dist < 0.05) {
+        _pos.set(t.tx, t.ty, t.tz);
+        _dir.set(0, 0, -1);
+        _scale.set(0.001, 0.001, 0.001);
+      } else {
+        const inv = 1 / dist;
+        _dir.set(rx * inv, ry * inv, rz * inv);
+        const startX = fx + rx * tailT;
+        const startY = fy + ry * tailT;
+        const startZ = fz + rz * tailT;
+        _pos.set((startX + t.tx) * 0.5, (startY + t.ty) * 0.5, (startZ + t.tz) * 0.5);
+        _scale.set(0.6 + r * 0.8, 0.6 + r * 0.8, Math.max(0.15, dist * (1 - tailT)));
+      }
       _quat.setFromUnitVectors(_zAxis, _dir);
-      _scale.set(0.6 + r * 0.8, 0.6 + r * 0.8, t.len);
       _mat4.compose(_pos, _quat, _scale);
       this.tracerMesh.setMatrixAt(i, _mat4);
       _color.set(t.color).multiplyScalar(r);

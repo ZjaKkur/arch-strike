@@ -1,5 +1,5 @@
-// Modelos 3D (Soldado Táctico GLB con SkinnedMesh + AnimationMixer + 3 LODs, fallback rígido en ultra_low,
-// y 5 variantes procedurales de zombies para Etapa 4) e IA consciente del modo.
+// Modelos 3D (Soldado Táctico GLB y 5 variantes de Zombies GLB con SkinnedMesh + AnimationMixer + 3 LODs,
+// fallback rígido/procedural para ultra_low/headless) e IA consciente del modo y suministros.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildWeaponModel } from '../weapons/weaponBuilder.js';
@@ -112,10 +112,13 @@ function getSharedMuzzleFlash() {
   return { geo: sharedFlashGeo, mat: sharedFlashMat };
 }
 
+let sharedBotWeaponMatStd = null;
+let sharedBotWeaponMatLam = null;
+
 /**
  * Construye y cachea el arma en 3ra persona fusionada en 1 sola draw call por weaponId.
  */
-function getSharedBotWeaponAsset(weaponId, perf) {
+export function getSharedBotWeaponAsset(weaponId, perf) {
   const key = `${weaponId}|${perf ? 'L' : 'S'}`;
   if (sharedBotWeaponCache.has(key)) return sharedBotWeaponCache.get(key);
 
@@ -143,15 +146,27 @@ function getSharedBotWeaponAsset(weaponId, perf) {
   for (const g of geos) g.dispose();
   mergedGeo.userData.sharedAsset = true;
 
-  const mat = perf
-    ? new THREE.MeshLambertMaterial({ color: '#2b323d' })
-    : new THREE.MeshStandardMaterial({ color: '#2b323d', roughness: 0.48, metalness: 0.58 });
-  mat.userData.sharedAsset = true;
+  if (!sharedBotWeaponMatLam) {
+    sharedBotWeaponMatLam = new THREE.MeshLambertMaterial({ color: '#2b323d' });
+    sharedBotWeaponMatLam.userData.sharedAsset = true;
+  }
+  if (!sharedBotWeaponMatStd) {
+    sharedBotWeaponMatStd = new THREE.MeshStandardMaterial({ color: '#2b323d', roughness: 0.48, metalness: 0.58 });
+    sharedBotWeaponMatStd.userData.sharedAsset = true;
+  }
+  const mat = perf ? sharedBotWeaponMatLam : sharedBotWeaponMatStd;
 
   const muzzleZ = raw.userData?.muzzlePoint?.z ?? -0.55;
   const entry = { geo: mergedGeo, mat, muzzleZ };
   sharedBotWeaponCache.set(key, entry);
   return entry;
+}
+
+export function clearBotWeaponCache() {
+  for (const entry of sharedBotWeaponCache.values()) {
+    if (entry.geo) entry.geo.dispose();
+  }
+  sharedBotWeaponCache.clear();
 }
 
 function getSharedRigidAssets(team) {
@@ -318,6 +333,7 @@ function makeGlbSoldierRig(opts) {
     currentLod: 0,
     leftLeg: null,
     rightLeg: null,
+    weaponMesh,
     muzzleFlash,
     thermalMats,
     blobShadow,
@@ -375,6 +391,7 @@ function makeRigidSoldierRig(opts) {
     currentLod: 0,
     leftLeg: null,
     rightLeg: null,
+    weaponMesh,
     muzzleFlash,
     thermalMats,
     blobShadow,
@@ -383,7 +400,81 @@ function makeRigidSoldierRig(opts) {
   };
 }
 
-// Preserved procedural humanoid builder for Zombies (Stage 4 will upgrade Zombies to GLB)
+function makeGlbZombieRig(opts = {}) {
+  const { zombieType = 'walker', castShadows = false, shadowMode = 'off', settings = {}, hw = {} } = opts;
+  const assetId = `zombie_${zombieType}`;
+  const model = assetManager.cloneModel(assetId);
+  if (!model) return makeZombieMesh(opts);
+
+  const g = new THREE.Group();
+  const zt = ZOMBIE_TYPES[zombieType] || ZOMBIE_TYPES.walker;
+  const hasEmbeddedMap = assetManager.hasEmbeddedMap(assetId);
+  const zMat = hasEmbeddedMap ? null : assetManager.getZombieMaterial(zombieType, settings, hw);
+  const lodMeshes = [];
+  const shadowMeshes = [];
+  const thermalMats = [];
+
+  model.traverse((o) => {
+    if (o.isSkinnedMesh || o.isMesh) {
+      if (zMat && o.name.startsWith('Zombie_LOD')) {
+        o.material = zMat;
+      }
+      o.castShadow = castShadows;
+      o.receiveShadow = false;
+      shadowMeshes.push(o);
+      if (o.name.startsWith('Zombie_LOD')) {
+        lodMeshes.push(o);
+        o.visible = o.name === 'Zombie_LOD0';
+        o.frustumCulled = false;
+      }
+      thermalMats.push({ mesh: o, origMat: o.material });
+    }
+  });
+  lodMeshes.sort((a, b) => a.name.localeCompare(b.name));
+  g.add(model);
+
+  const blobShadow = makeBlobShadowMesh(g, shadowMode);
+  g.scale.setScalar(zt.scale);
+
+  const clips = assetManager.getAnimations(assetId);
+  const mixer = new THREE.AnimationMixer(model);
+  const actions = {};
+  for (const clip of clips) {
+    const act = mixer.clipAction(clip);
+    if (clip.name === 'hit' || clip.name === 'attack') {
+      act.setLoop(THREE.LoopOnce, 1);
+      act.clampWhenFinished = false;
+    } else if (clip.name === 'death') {
+      act.setLoop(THREE.LoopOnce, 1);
+      act.clampWhenFinished = true;
+    } else {
+      act.setLoop(THREE.LoopRepeat, Infinity);
+    }
+    actions[clip.name] = act;
+  }
+  if (actions.idle) actions.idle.play();
+
+  return {
+    group: g,
+    isSkinnedGlb: true,
+    model,
+    mixer,
+    actions,
+    activeLoco: 'idle',
+    lodMeshes,
+    currentLod: 0,
+    leftLeg: null,
+    rightLeg: null,
+    weaponMesh: null,
+    muzzleFlash: null,
+    thermalMats,
+    blobShadow,
+    shadowMeshes,
+    marker: null,
+  };
+}
+
+// Procedural humanoid fallback for Zombies (used only when headless/GLB unavailable)
 function makeZombieMesh(opts = {}) {
   const { zombieType = 'walker', perf = false, castShadows = false, shadowMode = 'off' } = opts;
   const g = new THREE.Group();
@@ -514,16 +605,38 @@ export class BotEntity {
     this.deaths = 0;
     this.carryingFlag = null;
     this.isBot = true;
+    this._dropSpawnedForDeath = false;
+    this.perf = Boolean(opts.perf);
+
+    // Ammo & environmental interaction state for armed bots
+    const wDef = !this.isZombie ? (WEAPON_BY_ID[this.weaponId] || WEAPON_BY_ID.m4a1) : null;
+    this.magSize = wDef ? Math.max(4, wDef.stats.magSize) : 0;
+    this.reserveMax = wDef ? Math.max(this.magSize * 2, wDef.stats.reserve) : 0;
+    this.mag = this.magSize;
+    this.reserve = this.reserveMax;
+    this.reloadTimer = 0;
+    this.resupplyCount = 0;
+    this.pickupCount = 0;
+    this.lastWeaponName = wDef?.name || 'Rifle';
 
     this.shadowMode = opts.shadowMode || (opts.castShadows ? 'low' : 'off');
+    const useZombieGlb = this.isZombie && assetManager.has(`zombie_${this.zombieType}`);
     const useRigidFallback = !this.isZombie && (opts.graphicsPreset === 'ultra_low' || !assetManager.has('soldier_base'));
     const rig = this.isZombie
-      ? makeZombieMesh({
-        zombieType: this.zombieType,
-        perf: Boolean(opts.perf),
-        castShadows: Boolean(opts.castShadows),
-        shadowMode: this.shadowMode,
-      })
+      ? (useZombieGlb
+        ? makeGlbZombieRig({
+          zombieType: this.zombieType,
+          castShadows: Boolean(opts.castShadows),
+          shadowMode: this.shadowMode,
+          settings: opts.settings || {},
+          hw: opts.hw || {},
+        })
+        : makeZombieMesh({
+          zombieType: this.zombieType,
+          perf: this.perf,
+          castShadows: Boolean(opts.castShadows),
+          shadowMode: this.shadowMode,
+        }))
       : useRigidFallback
         ? makeRigidSoldierRig({
           team: this.team,
@@ -534,7 +647,7 @@ export class BotEntity {
         : makeGlbSoldierRig({
           team: this.team,
           weaponId: this.weaponId,
-          perf: Boolean(opts.perf),
+          perf: this.perf,
           castShadows: Boolean(opts.castShadows),
           shadowMode: this.shadowMode,
           settings: opts.settings || {},
@@ -544,6 +657,43 @@ export class BotEntity {
     this.mesh = rig.group;
     this.rig = rig;
     this.mesh.userData.botRef = this;
+  }
+
+  setWeapon(weaponId, perf = this.perf) {
+    if (this.isZombie) return;
+    const wDef = WEAPON_BY_ID[weaponId] || WEAPON_BY_ID.m4a1;
+    this.weaponId = wDef.id;
+    this.lastWeaponName = wDef.name;
+    this.magSize = Math.max(4, wDef.stats.magSize);
+    this.reserveMax = Math.max(this.magSize * 2, wDef.stats.reserve);
+    this.mag = this.magSize;
+    this.reserve = this.reserveMax;
+    this.reloadTimer = 0;
+
+    // Tune bot per-shot damage slightly by weapon category while keeping fair ttk
+    const diffScale = this.difficulty === 'hard' ? 1.35 : this.difficulty === 'easy' ? 0.72 : 1.0;
+    const catBase = wDef.category === 'sniper' ? 24 : wDef.category === 'shotgun' ? 15 : wDef.category === 'dmr' ? 16 : wDef.category === 'lmg' ? 11 : wDef.category === 'smg' ? 8 : 10;
+    this.damage = Math.max(6, Math.round(catBase * diffScale));
+
+    if (this.rig?.weaponMesh) {
+      const wAsset = getSharedBotWeaponAsset(wDef.id, perf);
+      this.rig.weaponMesh.geometry = wAsset.geo;
+      if (this.rig.muzzleFlash) {
+        this.rig.muzzleFlash.position.set(0, 0.02, wAsset.muzzleZ - 0.05);
+      }
+    }
+  }
+
+  needsAmmo() {
+    if (this.isZombie || this.magSize <= 0) return false;
+    return this.mag + this.reserve <= Math.ceil(this.magSize * 0.5);
+  }
+
+  refillAmmo() {
+    if (this.isZombie) return;
+    this.mag = this.magSize;
+    this.reserve = this.reserveMax;
+    this.reloadTimer = 0;
   }
 
   setShadowMode(mode) {
@@ -583,12 +733,19 @@ export class BotEntity {
     }
   }
 
+  triggerZombieAttack() {
+    if (this.alive && this.rig.actions.attack) {
+      this.rig.actions.attack.reset().setEffectiveWeight(0.95).play();
+    }
+  }
+
   spawnAt(x, y, z) {
     this.pos.set(x, y, z);
     this.lastPos.copy(this.pos);
     this.health = this.maxHealth;
     this.armor = this.isZombie ? 0 : 25;
     this.alive = true;
+    this._dropSpawnedForDeath = false;
     this.carryingFlag = null;
     this.ragdollTimer = 0;
     this.muzzleFlashTimer = 0;
@@ -596,6 +753,7 @@ export class BotEntity {
     this.flashTimer = 0;
     this.stunTimer = 0;
     this.currentSpeed = 0;
+    if (!this.isZombie) this.refillAmmo();
     if (this.rig.muzzleFlash) this.rig.muzzleFlash.visible = false;
     if (this.rig.blobShadow) this.rig.blobShadow.visible = this.shadowMode === 'blob';
     if (this.rig.mixer) {
@@ -657,7 +815,8 @@ export class BotEntity {
 
     if (this.rig.mixer) {
       if (this.alive) {
-        const targetClip = this.currentSpeed > 4.2 ? 'run' : this.currentSpeed > 0.35 ? 'walk' : 'idle';
+        const runThresh = this.isZombie ? 4.0 : 4.2;
+        const targetClip = this.currentSpeed > runThresh ? 'run' : this.currentSpeed > 0.35 ? 'walk' : 'idle';
         this._playLocomotion(targetClip);
       }
       this.rig.mixer.update(dt);
@@ -681,6 +840,10 @@ export class BotEntity {
 
   updateAI(dt, ctx) {
     if (!this.alive) {
+      if (!this.isZombie && !this.isSupportBot && !this._dropSpawnedForDeath && ctx.onBotEliminated) {
+        this._dropSpawnedForDeath = true;
+        ctx.onBotEliminated(this);
+      }
       if (this.ragdollTimer > 0) {
         this.ragdollTimer = Math.max(0, this.ragdollTimer - dt);
         if (!this.rig.isSkinnedGlb) {
@@ -710,6 +873,16 @@ export class BotEntity {
     this.stunTimer = Math.max(0, this.stunTimer - dt);
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    if (!this.isZombie && this.reloadTimer > 0) {
+      this.reloadTimer -= dt;
+      if (this.reloadTimer <= 0) {
+        this.reloadTimer = 0;
+        const need = this.magSize - this.mag;
+        const take = Math.min(need, this.reserve);
+        this.mag += take;
+        this.reserve -= take;
+      }
+    }
 
     const effSpeed = this.speed * (this.stunTimer > 0 ? 0.45 : 1.0);
     const target = ctx.findTarget(this);
@@ -718,8 +891,33 @@ export class BotEntity {
     const canSee = target && !this.flashTimer && distToTarget < (this.isZombie ? 90 : 54)
       && ctx.hasLineOfSight(this.pos, target.pos, true);
 
+    // Environmental interaction: armed bots low on ammo seek nearby dropped weapons or supply stations
+    let supplyGoal = null;
+    if (!this.isZombie && this.needsAmmo() && ctx.getBotSupplyOrWeaponGoal) {
+      if (distToTarget > 6.0 || (this.mag + this.reserve <= 0)) {
+        supplyGoal = ctx.getBotSupplyOrWeaponGoal(this);
+        if (supplyGoal) {
+          const sd = Math.hypot(supplyGoal.x - this.pos.x, supplyGoal.z - this.pos.z);
+          if (supplyGoal.kind === 'drop' && sd < 2.5 && ctx.tryBotPickupWeapon) {
+            if (ctx.tryBotPickupWeapon(this)) {
+              this.pickupCount += 1;
+              supplyGoal = null;
+            }
+          } else if (supplyGoal.kind === 'station' && sd < 3.2 && ctx.tryBotResupply) {
+            if (ctx.tryBotResupply(this)) {
+              this.resupplyCount += 1;
+              supplyGoal = null;
+            }
+          }
+        }
+      }
+    }
+
     let goalX = null, goalZ = null;
-    if (this.isZombie && target) {
+    if (supplyGoal) {
+      goalX = supplyGoal.x;
+      goalZ = supplyGoal.z;
+    } else if (this.isZombie && target) {
       goalX = target.pos.x;
       goalZ = target.pos.z;
     } else if (this.isSupportBot && ctx.player.alive) {
@@ -782,10 +980,11 @@ export class BotEntity {
     if (this.isZombie && target && distToTarget < (this.zombieType === 'boss' ? 3.2 : 2.35)) {
       if (this.attackCooldown <= 0) {
         this.attackCooldown = 0.95;
+        this.triggerZombieAttack();
         ctx.applyZombieHit(this, target);
       }
       moveX = 0; moveZ = 0;
-    } else if (!this.isZombie && canSee && target && this.flashTimer <= 0) {
+    } else if (!this.isZombie && !supplyGoal && canSee && target && this.flashTimer <= 0) {
       this.strafeTimer -= dt;
       if (this.strafeTimer <= 0) {
         this.strafeDir = -this.strafeDir;
@@ -806,10 +1005,15 @@ export class BotEntity {
         moveZ = moveZ * 0.65 + perpZ * 0.45;
       }
 
-      if (this.fireCooldown <= 0) {
-        const diffRate = this.difficulty === 'hard' ? 0.24 : this.difficulty === 'easy' ? 0.62 : 0.4;
-        this.fireCooldown = this.isSupportBot ? 0.28 + Math.random() * 0.14 : diffRate + Math.random() * 0.22;
-        ctx.botShoot(this, target);
+      if (this.fireCooldown <= 0 && this.reloadTimer <= 0) {
+        if (this.mag <= 0) {
+          if (this.reserve > 0) this.reloadTimer = 1.5;
+        } else {
+          const diffRate = this.difficulty === 'hard' ? 0.24 : this.difficulty === 'easy' ? 0.62 : 0.4;
+          this.fireCooldown = this.isSupportBot ? 0.28 + Math.random() * 0.14 : diffRate + Math.random() * 0.22;
+          this.mag = Math.max(0, this.mag - 1);
+          ctx.botShoot(this, target);
+        }
       }
     } else if (Math.hypot(moveX, moveZ) > 0.1) {
       const targetYaw = Math.atan2(-moveX, -moveZ);

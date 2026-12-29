@@ -328,6 +328,9 @@ export class ModeManager {
     this.instaKillTimer = 0;
     this.doublePointsTimer = 0;
     this.interactPrompt = null;
+    this.supplyBodyInst = null;
+    this.supplyGlowInst = null;
+    this.supplyStations = [];
 
     this.initModeWorld();
   }
@@ -421,13 +424,25 @@ export class ModeManager {
       const stormMesh = new THREE.Mesh(stormGeo, stormMat);
       stormMesh.position.set(0, 28, 0);
       this.scene.add(stormMesh);
+      const phases = [
+        { targetR: startR * 0.72, waitSec: 20, shrinkSec: 35, dps: 3 },
+        { targetR: startR * 0.48, waitSec: 18, shrinkSec: 35, dps: 5 },
+        { targetR: startR * 0.28, waitSec: 15, shrinkSec: 30, dps: 8 },
+        { targetR: 10, waitSec: 12, shrinkSec: 30, dps: 12 },
+      ];
       this.storm = {
         mesh: stormMesh,
         center: new THREE.Vector3((Math.random() - 0.5) * 18, 0, (Math.random() - 0.5) * 18),
         radius: startR,
+        startRadius: startR,
+        shrinkFromR: startR,
         minRadius: 10,
-        shrinkRate: 1.5,
-        damagePerSec: 6,
+        shrinkRate: 0.6,
+        damagePerSec: phases[0].dps,
+        phase: 0,
+        state: 'waiting',
+        phaseTimer: phases[0].waitSec,
+        phases,
         tick: 0.5,
       };
 
@@ -501,6 +516,45 @@ export class ModeManager {
       this.zombieSpawnTimer = 0.8;
       this.playerPoints = 1000;
       audio.playRoundStart();
+    }
+
+    // Build instanced supply/resupply stations in ALL 7 modes (2 draw calls total!)
+    const supCoords = this.mapData.supplyStations || [];
+    if (supCoords.length > 0) {
+      const supBodyGeo = mergeBucket([
+        mkGeo(new THREE.BoxGeometry(1.45, 0.78, 0.92), 0, 0.39, 0),
+        mkGeo(new THREE.BoxGeometry(1.52, 0.16, 0.98), 0, 0.86, 0),
+        mkGeo(new THREE.BoxGeometry(0.18, 0.56, 0.18), -0.62, 1.18, -0.34),
+        mkGeo(new THREE.BoxGeometry(0.18, 0.56, 0.18), 0.62, 1.18, -0.34),
+        mkGeo(new THREE.BoxGeometry(1.42, 0.42, 0.12), 0, 1.56, -0.34),
+      ]);
+      const supGlowGeo = mergeBucket([
+        mkGeo(new THREE.BoxGeometry(1.22, 0.24, 0.08), 0, 1.56, -0.26),
+        mkGeo(new THREE.BoxGeometry(1.22, 0.24, 0.08), 0, 1.56, -0.42),
+        mkGeo(new THREE.BoxGeometry(1.18, 0.10, 0.08), 0, 0.76, 0.48),
+        mkGeo(new THREE.BoxGeometry(1.18, 0.10, 0.08), 0, 0.76, -0.48),
+        mkGeo(new THREE.RingGeometry(1.18, 1.42, 24), 0, 0.05, 0, -Math.PI / 2),
+      ]);
+      const supBodyMat = makeModePbrMat('#1f2f38', { roughness: 0.46, metalness: 0.56 }, this.perf);
+      const supGlowMat = new THREE.MeshBasicMaterial({ color: '#10b981', transparent: true, opacity: 0.88, side: THREE.DoubleSide });
+      this.supplyBodyInst = new THREE.InstancedMesh(supBodyGeo, supBodyMat, supCoords.length);
+      this.supplyGlowInst = new THREE.InstancedMesh(supGlowGeo, supGlowMat, supCoords.length);
+      this.supplyBodyInst.castShadow = this.castShadows;
+      this.supplyBodyInst.receiveShadow = this.castShadows;
+      this.supplyBodyInst.frustumCulled = false;
+      this.supplyGlowInst.frustumCulled = false;
+      supCoords.forEach((st, idx) => {
+        const pos = new THREE.Vector3(st.x, st.y || 0, st.z);
+        _lootQuat.identity();
+        _lootScale.setScalar(1);
+        _lootMat4.compose(pos, _lootQuat, _lootScale);
+        this.supplyBodyInst.setMatrixAt(idx, _lootMat4);
+        this.supplyGlowInst.setMatrixAt(idx, _lootMat4);
+        this.supplyStations.push({ ...st, pos, idx });
+      });
+      this.supplyBodyInst.instanceMatrix.needsUpdate = true;
+      this.supplyGlowInst.instanceMatrix.needsUpdate = true;
+      this.scene.add(this.supplyBodyInst, this.supplyGlowInst);
     }
   }
 
@@ -719,7 +773,11 @@ export class ModeManager {
         }
         if (blueC > redC) z.progress = Math.min(1, z.progress + dt * 0.4);
         else if (redC > blueC) z.progress = Math.max(-1, z.progress - dt * 0.4);
-        if (z.progress >= 1 && z.owner !== 'blue') { z.owner = 'blue'; onNotify(`ZONA ${z.id} CAPTURADA`); }
+        if (z.progress >= 1 && z.owner !== 'blue') {
+          z.owner = 'blue';
+          this.playerPoints += 75;
+          onNotify(`ZONA ${z.id} CAPTURADA (+75 pts)`);
+        }
         if (z.progress <= -1 && z.owner !== 'red') { z.owner = 'red'; onNotify(`ENEMIGO TOMÓ ZONA ${z.id}`); }
         const col = z.owner === 'blue' ? '#38bdf8' : z.owner === 'red' ? '#ef4444' : '#cbd5e1';
         if (z.ring.material.uniforms) {
@@ -769,6 +827,7 @@ export class ModeManager {
           if (!returned && fl.team === 'blue' && player.alive && player.pos.distanceTo(fl.pos) < 2.6) {
             returned = true;
             this.playerScore += 50;
+            this.playerPoints += 75;
           }
           if (!returned) {
             for (const b of bots) {
@@ -812,16 +871,19 @@ export class ModeManager {
         if (player.pos.distanceTo(fB.home) < 3.4) {
           this.scores.blue += 1;
           this.playerScore += 250;
+          this.playerPoints += 150;
           fR.carrier = null;
           fR.atHome = true;
           fR.pos.copy(fR.home);
           audio.playPickup();
-          onNotify('¡BANDERA CAPTURADA! (+1 AZUL)');
+          onNotify('¡BANDERA CAPTURADA! (+1 AZUL, +150 pts)');
           if (this.scores.blue >= 3) this.endMatch('blue');
         }
       } else if (fR.carrier && fR.carrier !== 'player' && fR.carrier.alive) {
         const cb = fR.carrier;
-        fR.pos.set(cb.pos.x, cb.pos.y + 1.4, cb.pos.z);
+        const backX = Math.sin(cb.yaw || 0) * 0.38;
+        const backZ = Math.cos(cb.yaw || 0) * 0.38;
+        fR.pos.set(cb.pos.x + backX, cb.pos.y + 1.15, cb.pos.z + backZ);
         if (cb.pos.distanceTo(fB.home) < 3.2) {
           this.scores.blue += 1;
           cb.carryingFlag = null;
@@ -836,7 +898,9 @@ export class ModeManager {
 
       if (fB.carrier && fB.carrier !== 'player' && fB.carrier.alive) {
         const cb = fB.carrier;
-        fB.pos.set(cb.pos.x, cb.pos.y + 1.4, cb.pos.z);
+        const backX = Math.sin(cb.yaw || 0) * 0.38;
+        const backZ = Math.cos(cb.yaw || 0) * 0.38;
+        fB.pos.set(cb.pos.x + backX, cb.pos.y + 1.15, cb.pos.z + backZ);
         if (cb.pos.distanceTo(fR.home) < 3.2) {
           this.scores.red += 1;
           cb.carryingFlag = null;
@@ -851,6 +915,8 @@ export class ModeManager {
 
       fB.mesh.position.copy(fB.pos);
       fR.mesh.position.copy(fR.pos);
+      fB.mesh.visible = !(fB.carrier === 'player' && player.alive);
+      fR.mesh.visible = !(fR.carrier === 'player' && player.alive);
       for (const fl of [fB, fR]) {
         if (fl.clothMat?.uniforms?.uTime) {
           fl.clothMat.uniforms.uTime.value = this.animTime;
@@ -879,10 +945,12 @@ export class ModeManager {
           if (tag.kind === 'enemy') {
             this.scores.blue += 1;
             this.playerScore += 50;
-            onNotify('BAJA CONFIRMADA (+50)');
+            this.playerPoints += 75;
+            onNotify('BAJA CONFIRMADA (+50, +75 pts)');
           } else {
             this.playerScore += 25;
-            onNotify('BAJA DENEGADA (+25)');
+            this.playerPoints += 35;
+            onNotify('BAJA DENEGADA (+25, +35 pts)');
           }
           audio.playPickup();
           tag.life = -1;
@@ -901,10 +969,38 @@ export class ModeManager {
       if (this.scores.red >= 40) this.endMatch('red');
     }
 
-    // Battle Royale storm & instanced loot chests
+    // Battle Royale 4-phase slower storm & instanced loot chests
     if (this.modeId === 'battle_royale' && this.storm) {
-      this.storm.radius = Math.max(this.storm.minRadius, this.storm.radius - this.storm.shrinkRate * dt);
-      const scale = this.storm.radius / (this.mapData.halfSize * 0.95);
+      const ph = this.storm.phases[this.storm.phase];
+      if (ph) {
+        this.storm.damagePerSec = ph.dps;
+        this.storm.phaseTimer -= dt;
+        if (this.storm.state === 'waiting') {
+          if (this.storm.phaseTimer <= 0) {
+            this.storm.state = 'shrinking';
+            this.storm.shrinkFromR = this.storm.radius;
+            this.storm.phaseTimer = ph.shrinkSec;
+            this.storm.shrinkRate = (this.storm.shrinkFromR - ph.targetR) / Math.max(1, ph.shrinkSec);
+            onNotify(`¡TORMENTA FASE ${this.storm.phase + 1} CERRÁNDOSE!`);
+          }
+        } else if (this.storm.state === 'shrinking') {
+          const p = 1 - Math.max(0, this.storm.phaseTimer / Math.max(1, ph.shrinkSec));
+          this.storm.radius = Math.max(ph.targetR, this.storm.shrinkFromR + (ph.targetR - this.storm.shrinkFromR) * p);
+          if (this.storm.phaseTimer <= 0) {
+            this.storm.radius = ph.targetR;
+            if (this.storm.phase + 1 < this.storm.phases.length) {
+              this.storm.phase += 1;
+              this.storm.state = 'waiting';
+              this.storm.phaseTimer = this.storm.phases[this.storm.phase].waitSec;
+              onNotify(`ZONA SEGURA ESTABLE — FASE ${this.storm.phase + 1} EN ${Math.round(this.storm.phaseTimer)}s`);
+            } else {
+              this.storm.state = 'closed';
+              this.storm.phaseTimer = 0;
+            }
+          }
+        }
+      }
+      const scale = this.storm.radius / Math.max(1, this.storm.startRadius || this.mapData.halfSize * 0.95);
       this.storm.mesh.scale.set(scale, 1, scale);
       this.storm.mesh.position.set(this.storm.center.x, 28, this.storm.center.z);
       if (this.storm.mesh.material?.uniforms?.uTime) {
@@ -1026,6 +1122,11 @@ export class ModeManager {
         }
       }
     }
+
+    // Pulse supply station glow in all modes
+    if (this.supplyGlowInst?.material) {
+      this.supplyGlowInst.material.opacity = 0.68 + 0.24 * Math.sin(this.animTime * 3.0);
+    }
   }
 
   endMatch(winner) {
@@ -1075,6 +1176,17 @@ export class ModeManager {
       this.lootGlowInst = null;
     }
     this.lootBoxes.length = 0;
+    if (this.supplyBodyInst) {
+      this.scene.remove(this.supplyBodyInst);
+      disposeObject3D(this.supplyBodyInst);
+      this.supplyBodyInst = null;
+    }
+    if (this.supplyGlowInst) {
+      this.scene.remove(this.supplyGlowInst);
+      disposeObject3D(this.supplyGlowInst);
+      this.supplyGlowInst = null;
+    }
+    this.supplyStations.length = 0;
     for (const st of this.zombieStationMeshes) {
       this.scene.remove(st.mesh);
       disposeObject3D(st.mesh);

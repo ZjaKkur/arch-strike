@@ -284,6 +284,13 @@ export function renderSettings(container, actions) {
             <button class="chip-btn ${s.toggleAds ? 'active' : ''}" id="tog-ads">ADS con Clic</button>
           </div>
         </div>
+        <div class="set-field" style="grid-column: 1 / -1;">
+          <label>Asignación de Teclas Rápidas</label>
+          <div style="font-size:11px;color:var(--muted);line-height:1.75;background:var(--bg-3);padding:8px 10px;border-radius:6px;border:1px solid var(--line);">
+            <kbd>F</kbd> Linterna táctica (On/Off) • <kbd>L</kbd> Táctico • <kbd>G</kbd> Letal • <kbd>Q</kbd> Última arma • <kbd>E</kbd> Recoger arma / Suministros / Estaciones<br/>
+            <kbd>I</kbd> Inspeccionar arma • <kbd>R</kbd> Recargar • <kbd>1/2/3</kbd> Primaria / Secundaria / C/C • <kbd>5/6/7</kbd> Rachas • <kbd>Tab</kbd> Marcador • <kbd>Alt/B</kbd> Rueda
+          </div>
+        </div>
       </div>
     `;
   } else if (setTab === 'audio') {

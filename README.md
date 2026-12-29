@@ -79,10 +79,13 @@ arch-strike --browser                      # Alternativa Chromium/Firefox
 | `Click Izq` | Disparar / Golpe cuerpo a cuerpo |
 | `Click Der` | Apuntar (ADS / Mira telescópica / Térmica FLIR) |
 | `R` | Recargar |
+| `I` | Inspeccionar arma |
 | `1` / `2` / `3` / Rueda | Primaria / Secundaria / Cuerpo a cuerpo |
-| `G` / `Q` | Equipamiento Letal (Granada, Molotov, Semtex, Cuchillo) |
-| `F` / `V` | Equipamiento Táctico (Flashbang, Humo, Aturdidora, Stim) |
-| `E` | Interactuar en Zombies (Caja Misteriosa, Pack-a-Punch, Perks) |
+| `Q` | Cambiar rápido a la última arma usada |
+| `G` | Equipamiento Letal (Granada, Molotov, Semtex, Cuchillo) |
+| `L` | Equipamiento Táctico (Flashbang, Humo, Aturdidora, Stim) |
+| `F` | Encender / apagar linterna táctica |
+| `E` | Recoger arma caída / Estación de suministros / Estaciones Zombies |
 | `5` / `6` / `7` | Activar Rachas (UAV / Dron Mortero / AC-130) |
 | `Tab` | Marcador |
 | `B` / `Alt` (en HUD GTA V) | Rueda Rápida de Armas |

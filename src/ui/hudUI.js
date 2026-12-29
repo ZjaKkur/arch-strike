@@ -119,6 +119,15 @@ function drawMinimap(canvas, data, circular = false) {
     }
   }
 
+  // Supply stations (all modes)
+  if (data.supplyStations?.length) {
+    ctx.fillStyle = '#10b981';
+    for (const st of data.supplyStations) {
+      const [sx, sy] = toMap(st.x, st.z);
+      ctx.fillRect(sx - 2.5, sy - 2.5, 5, 5);
+    }
+  }
+
   // Bots
   for (const b of data.bots || []) {
     const [bx, by] = toMap(b.x, b.z);
@@ -325,7 +334,8 @@ export function renderHud(hudRoot, data) {
   // Match top bar
   let matchCenter = '';
   if (data.modeId === 'battle_royale') {
-    matchCenter = `<span class="mb-blue">VIVOS: ${data.brAlive}</span><span class="mb-timer">TORMENTA: ${Math.round(data.stormRadius)}m</span>`;
+    const phTxt = data.stormState === 'shrinking' ? `F${data.stormPhase || 1}↓` : `F${data.stormPhase || 1}`;
+    matchCenter = `<span class="mb-blue">VIVOS: ${data.brAlive}</span><span class="mb-timer">TORMENTA ${phTxt}: ${Math.round(data.stormRadius)}m</span>`;
   } else if (data.modeId === 'zombies') {
     matchCenter = `<span class="mb-red">RONDA ${data.zombieWave}</span><span class="mb-timer">$${data.points}</span>`;
     if (data.instaKill) matchCenter += `<span style="color:#ef4444;font-size:11px;">INSTA-KILL</span>`;
@@ -397,7 +407,7 @@ export function renderHud(hudRoot, data) {
 
   if (data.interactPrompt) {
     refs.interact.classList.remove('hidden');
-    refs.interact.textContent = `Pulsa [E] — ${data.interactPrompt.label} (${data.interactPrompt.cost} pts)`;
+    refs.interact.textContent = data.interactPrompt.text || `Pulsa [E] — ${data.interactPrompt.label} (${data.interactPrompt.cost} pts)`;
   } else {
     refs.interact.classList.add('hidden');
   }
@@ -447,7 +457,9 @@ export function renderHud(hudRoot, data) {
     }
     const gHtml = `
       <span class="gadget-pill">[G] ${escapeHtml(data.lethal.name.split(' ')[0])} ×${data.lethal.count}</span>
-      <span class="gadget-pill">[F] ${escapeHtml(data.tactical.name.split(' ')[0])} ×${data.tactical.count}</span>`;
+      <span class="gadget-pill">[L] ${escapeHtml(data.tactical.name.split(' ')[0])} ×${data.tactical.count}</span>
+      <span class="gadget-pill ${data.flashlightOn ? 'ready' : ''}">[F] Luz</span>
+      <span class="gadget-pill">[Q] Últ.</span>`;
     if (cache.gHtml !== gHtml) {
       cache.gHtml = gHtml;
       refs.gadgetsRow.innerHTML = gHtml;
@@ -472,7 +484,7 @@ export function renderHud(hudRoot, data) {
     }
     refs.wName.innerHTML = safeWeapon;
     refs.ammoText.textContent = data.weaponSlot === 'melee' ? 'C/C' : `${data.reloading ? '...' : data.mag}-${data.reserve}`;
-    refs.gadgetsText.textContent = `[G] ${data.lethal.count} • [F] ${data.tactical.count}`;
+    refs.gadgetsText.textContent = `[G] ${data.lethal.count} • [L] ${data.tactical.count} • [F] Luz${data.flashlightOn ? ' ON' : ''}`;
   } else if (theme === 'gta5') {
     refs.hpBar.style.width = `${hpPct}%`;
     refs.arBar.style.width = `${arPct}%`;
@@ -489,7 +501,7 @@ export function renderHud(hudRoot, data) {
       refs.ammoHtml.innerHTML = ammoHtml;
     }
     refs.wName.innerHTML = safeWeapon;
-    refs.gadgetsText.textContent = `Mantén [ALT/B] Rueda • [G] ${data.lethal.count} • [F] ${data.tactical.count}`;
+    refs.gadgetsText.textContent = `Rueda [ALT/B] • [G] ${data.lethal.count} • [L] ${data.tactical.count} • [F] Luz${data.flashlightOn ? ' ON' : ''} • [Q]`;
   } else {
     refs.hpText.textContent = String(data.health);
     refs.ammoText.textContent = data.weaponSlot === 'melee' ? '∞' : `${data.reloading ? '...' : data.mag}/${data.reserve}`;

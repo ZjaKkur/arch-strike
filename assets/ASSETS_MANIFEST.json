@@ -1,10 +1,10 @@
 {
-  "version": "2.0-stage3",
+  "version": "2.0-stage4",
   "generatedBy": "scripts/build_vertical_slice_assets.mjs",
   "license": "MIT",
-  "totalAssets": 98,
-  "totalSizeKB": 2422.78,
-  "totalSizeMB": 2.366,
+  "totalAssets": 103,
+  "totalSizeKB": 3514.34,
+  "totalSizeMB": 3.432,
   "budgetMaxTotalMB": 8,
   "assets": [
     {
@@ -30,6 +30,116 @@
       ],
       "budgetMaxKB": 1200,
       "budgetMaxTrisLOD0": 4500
+    },
+    {
+      "id": "zombie_walker",
+      "path": "assets/models/characters/zombie_walker.glb",
+      "category": "zombie",
+      "author": "Arch Strike First-Party Procedural Generator",
+      "license": "MIT",
+      "triangles": 1056,
+      "sizeKB": 202.5,
+      "lodLevels": 3,
+      "bones": 22,
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "hit",
+        "death"
+      ],
+      "sockets": [],
+      "budgetMaxKB": 320,
+      "zombieType": "walker"
+    },
+    {
+      "id": "zombie_runner",
+      "path": "assets/models/characters/zombie_runner.glb",
+      "category": "zombie",
+      "author": "Arch Strike First-Party Procedural Generator",
+      "license": "MIT",
+      "triangles": 1076,
+      "sizeKB": 205.89,
+      "lodLevels": 3,
+      "bones": 22,
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "hit",
+        "death"
+      ],
+      "sockets": [],
+      "budgetMaxKB": 320,
+      "zombieType": "runner"
+    },
+    {
+      "id": "zombie_brute",
+      "path": "assets/models/characters/zombie_brute.glb",
+      "category": "zombie",
+      "author": "Arch Strike First-Party Procedural Generator",
+      "license": "MIT",
+      "triangles": 1116,
+      "sizeKB": 212.32,
+      "lodLevels": 3,
+      "bones": 22,
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "hit",
+        "death"
+      ],
+      "sockets": [],
+      "budgetMaxKB": 320,
+      "zombieType": "brute"
+    },
+    {
+      "id": "zombie_explosive",
+      "path": "assets/models/characters/zombie_explosive.glb",
+      "category": "zombie",
+      "author": "Arch Strike First-Party Procedural Generator",
+      "license": "MIT",
+      "triangles": 1292,
+      "sizeKB": 241.34,
+      "lodLevels": 3,
+      "bones": 22,
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "hit",
+        "death"
+      ],
+      "sockets": [],
+      "budgetMaxKB": 320,
+      "zombieType": "explosive"
+    },
+    {
+      "id": "zombie_boss",
+      "path": "assets/models/characters/zombie_boss.glb",
+      "category": "zombie",
+      "author": "Arch Strike First-Party Procedural Generator",
+      "license": "MIT",
+      "triangles": 1220,
+      "sizeKB": 229.51,
+      "lodLevels": 3,
+      "bones": 22,
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "attack",
+        "hit",
+        "death"
+      ],
+      "sockets": [],
+      "budgetMaxKB": 320,
+      "zombieType": "boss"
     },
     {
       "id": "fp_arms",

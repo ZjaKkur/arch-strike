@@ -189,6 +189,9 @@ export class ArmoryScene {
     this.rafId = null;
     this.active = false;
     this.time = 0;
+    this.contextLost = false;
+    this.contextLossCount = 0;
+    this.lastWeaponArgs = null;
 
     this.bindEvents();
     this.resize();
@@ -244,12 +247,27 @@ export class ArmoryScene {
       this.goalDist = Math.max(0.55, Math.min(3.4, this.goalDist + e.deltaY * 0.0012));
     };
     this.onResize = () => this.resize();
+    this.onContextLost = (e) => {
+      e.preventDefault();
+      this.contextLost = true;
+      this.contextLossCount += 1;
+    };
+    this.onContextRestored = () => {
+      this.contextLost = false;
+      this.currentIblQ = null;
+      this.syncLightingFromSettings();
+      if (this.lastWeaponArgs) {
+        this.setWeapon(...this.lastWeaponArgs);
+      }
+    };
 
     el.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
     el.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('resize', this.onResize);
+    el.addEventListener('webglcontextlost', this.onContextLost, false);
+    el.addEventListener('webglcontextrestored', this.onContextRestored, false);
   }
 
   resize() {
@@ -270,6 +288,8 @@ export class ArmoryScene {
   }
 
   setWeapon(weaponDef, customConfig, performanceMode = false) {
+    this.lastWeaponArgs = [weaponDef, customConfig, performanceMode];
+    if (this.contextLost) return;
     this.syncLightingFromSettings();
     const hadModel = Boolean(this.currentModel);
     if (this.currentModel) {
@@ -370,10 +390,20 @@ export class ArmoryScene {
       if (this.contactShadow) {
         this.contactShadow.rotation.z = this.yaw - Math.PI * 0.5;
       }
-      this.renderer.render(this.scene, this.camera);
+      if (!this.contextLost) {
+        this.renderer.render(this.scene, this.camera);
+      }
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
+  }
+
+  isContextLost() {
+    return Boolean(this.contextLost || this.renderer?.getContext?.()?.isContextLost?.());
+  }
+
+  isHealthy() {
+    return Boolean(this.renderer && !this.isContextLost());
   }
 
   stop() {
@@ -392,6 +422,8 @@ export class ArmoryScene {
     window.removeEventListener('pointerup', this.onUp);
     el.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('resize', this.onResize);
+    if (this.onContextLost) el.removeEventListener('webglcontextlost', this.onContextLost, false);
+    if (this.onContextRestored) el.removeEventListener('webglcontextrestored', this.onContextRestored, false);
     if (this.envRT) {
       if (this.scene.environment === this.envRT.texture) this.scene.environment = null;
       this.envRT.dispose();
@@ -410,6 +442,7 @@ export class ArmoryScene {
     }
     disposeObject3D(this.scene);
     this.renderer.dispose();
+    try { this.renderer.forceContextLoss?.(); } catch (_e) { /* ignore */ }
     if (el.parentNode) el.parentNode.removeChild(el);
   }
 }

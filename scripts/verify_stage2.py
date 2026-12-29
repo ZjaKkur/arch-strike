@@ -102,7 +102,7 @@ def main():
                 window.__ARCH_STRIKE__.startMatch();
                 window.__ARCH_STRIKE__.setDebugPose({ x: 8, y: 0, z: -13, yaw: 2.48, pitch: 0.06 });
             }""")
-            wait_frames(page, 4, 500)
+            wait_frames(page, 2, 120)
             page.screenshot(path=str(OUT / "st2_02_dust_canopy.png"))
 
             # 2b) Sprint-to-fire check
@@ -150,7 +150,7 @@ def main():
                 window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit2' }));
                 window.__ARCH_STRIKE__.setDebugPose({ x: 0, y: 0, z: 26, yaw: 0.02, pitch: 0.0 });
             }""")
-            wait_frames(page, 3, 400)
+            wait_frames(page, 2, 100)
             page.mouse.down(button="right")
             dbg_p320 = wait_for_ads(page, target_blend=0.95)
             page.mouse.down(button="left")
@@ -165,7 +165,7 @@ def main():
                 window.__ARCH_STRIKE__.setDebugPose({ x: 0, y: 0, z: 26, yaw: 0.0, pitch: 0.0 });
                 window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit3' }));
             }""")
-            wait_frames(page, 5, 500)
+            wait_frames(page, 2, 120)
             page.mouse.move(640, 360)
             page.mouse.down(button="left")
             page.wait_for_timeout(80)
@@ -180,7 +180,7 @@ def main():
                 window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Digit2' }));
                 window.__ARCH_STRIKE__.setDebugPose({ x: 0, y: 0, z: 26, yaw: 0.0, pitch: 0.0 });
             }""")
-            wait_frames(page, 5, 600)
+            wait_frames(page, 2, 120)
             dbg_fs = page.evaluate("() => window.__ARCH_STRIKE__.getEngineDebug()")
             print("FIVE-SEVEN CHECK:", dbg_fs["activeWeaponId"], dbg_fs["isModularGlb"])
             page.screenshot(path=str(OUT / "st2_05_fiveseven_fallback.png"))
@@ -203,7 +203,7 @@ def main():
                 });
             }""")
             page.mouse.down(button="left")
-            wait_frames(page, 3, 250)
+            wait_frames(page, 2, 100)
             page.mouse.up(button="left")
             page.screenshot(path=str(OUT / "st2_06_fx_fresnel_explosion.png"))
 
@@ -225,10 +225,10 @@ def main():
                     window.__ARCH_STRIKE__.startMatch();
                     window.__ARCH_STRIKE__.setDebugPose(arg.pose);
                 }""", {"map_id": map_id, "mode_id": mode_id, "pose": pose})
-                wait_frames(page, 4, 550)
+                wait_frames(page, 2, 120)
                 if map_id == "blackout_island":
                     a1 = page.evaluate("() => window.__ARCH_STRIKE__.getEngineDebug()")
-                    wait_frames(page, 4, 450)
+                    wait_frames(page, 2, 120)
                     a2 = page.evaluate("() => window.__ARCH_STRIKE__.getEngineDebug()")
                     print("BLACKOUT RADAR:", a1.get("animatedMapCount"), a1.get("radarAngle"), "->", a2.get("radarAngle"))
                     assert a1.get("animatedMapCount", 0) >= 1, "Blackout Island missing animatedObjects"
@@ -246,7 +246,7 @@ def main():
                 window.__ARCH_STRIKE__.startMatch();
                 window.__ARCH_STRIKE__.setDebugPose({ x: 3.5, y: 0, z: 20, yaw: 0.45, pitch: -0.05 });
             }""")
-            wait_frames(page, 4, 550)
+            wait_frames(page, 2, 120)
             page.screenshot(path=str(OUT / "st2_12_mode_zombies_stations.png"))
             summary["modes"]["zombiesStationsChecked"] = True
 
@@ -259,7 +259,7 @@ def main():
                 window.__ARCH_STRIKE__.startMatch();
                 window.__ARCH_STRIKE__.setDebugPose({ x: 2, y: 0, z: 32, yaw: 0.15, pitch: 0.04 });
             }""")
-            wait_frames(page, 4, 550)
+            wait_frames(page, 2, 120)
             br_stats = page.evaluate("() => window.__ARCH_STRIKE__.getPerfStats(true)")
             print("BR BLACKOUT STATS:", br_stats["calls"], br_stats["triangles"], br_stats["estVramMB"])
             summary["modes"]["brBlackout"] = {"calls": br_stats["calls"], "tris": br_stats["triangles"], "estVramMB": br_stats["estVramMB"]}
@@ -274,7 +274,7 @@ def main():
                 window.__ARCH_STRIKE__.startMatch();
                 window.__ARCH_STRIKE__.setDebugPose({ x: 4.5, y: 0, z: 31.0, yaw: 2.50, pitch: 0.08 });
             }""")
-            wait_frames(page, 4, 550)
+            wait_frames(page, 2, 120)
             page.screenshot(path=str(OUT / "st2_14_mode_ctf_flag.png"))
 
             # 4d) Domination tactical capture ring + beacon on Rust Foundry
@@ -285,7 +285,7 @@ def main():
                 window.__ARCH_STRIKE__.startMatch();
                 window.__ARCH_STRIKE__.setDebugPose({ x: -15.0, y: 0, z: 9.0, yaw: 0.785, pitch: -0.04 });
             }""")
-            wait_frames(page, 4, 550)
+            wait_frames(page, 2, 120)
             page.screenshot(path=str(OUT / "st2_15_mode_domination.png"))
 
             # 5) Real draw-call budget matrix across ALL 6 maps x 4 presets
@@ -302,7 +302,7 @@ def main():
                         st.selectedMode = 'tdm';
                         window.__ARCH_STRIKE__.startMatch();
                     }""", map_id)
-                    wait_frames(page, 3, 280)
+                    wait_frames(page, 2, 90)
                     ps = page.evaluate("() => window.__ARCH_STRIKE__.getPerfStats(true)")
                     rec = {
                         "calls": ps["calls"],
@@ -326,7 +326,7 @@ def main():
                     st.selectedMode = m === 'blackout_island' ? 'battle_royale' : 'tdm';
                     window.__ARCH_STRIKE__.startMatch();
                 }""", m_id)
-                wait_frames(page, 3, 300)
+                wait_frames(page, 2, 90)
                 ps = page.evaluate("() => window.__ARCH_STRIKE__.getPerfStats(true)")
                 row = {"run": i, "map": m_id, "geometries": ps["geometries"], "textures": ps["textures"], "estVramMB": ps["estVramMB"]}
                 summary["memoryRestarts"].append(row)

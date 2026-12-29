@@ -2583,9 +2583,335 @@ async function buildStage3AttachmentsGlbs() {
   });
 }
 
+// =========================================================================
+// 11. STAGE 4 — 5 SKINNED ZOMBIE GLBs (22 bones, 3 LODs, 6 AnimationClips)
+// =========================================================================
+async function buildStage4ZombiesGlbs() {
+  const ZOMBIE_SPECS = [
+    {
+      id: 'zombie_walker',
+      color: '#5a7852',
+      hunch: 0.20,
+      armScale: 1.02,
+      chestScale: [1.0, 1.0, 0.96],
+      limbThick: 0.95,
+      walkDur: 1.15,
+      runDur: 0.80,
+      atkDur: 0.62,
+      style: 'walker',
+    },
+    {
+      id: 'zombie_runner',
+      color: '#6e5e46',
+      hunch: 0.36,
+      armScale: 1.14,
+      chestScale: [0.88, 0.96, 0.88],
+      limbThick: 0.82,
+      walkDur: 0.72,
+      runDur: 0.44,
+      atkDur: 0.40,
+      style: 'runner',
+    },
+    {
+      id: 'zombie_brute',
+      color: '#4c3843',
+      hunch: 0.14,
+      armScale: 1.08,
+      chestScale: [1.45, 1.16, 1.32],
+      limbThick: 1.34,
+      walkDur: 1.25,
+      runDur: 0.86,
+      atkDur: 0.74,
+      style: 'brute',
+    },
+    {
+      id: 'zombie_explosive',
+      color: '#7a8f28',
+      hunch: 0.18,
+      armScale: 0.98,
+      chestScale: [1.14, 1.08, 1.24],
+      limbThick: 1.0,
+      walkDur: 1.05,
+      runDur: 0.68,
+      atkDur: 0.56,
+      style: 'explosive',
+    },
+    {
+      id: 'zombie_boss',
+      color: '#8f2424',
+      hunch: 0.16,
+      armScale: 1.15,
+      chestScale: [1.42, 1.22, 1.30],
+      limbThick: 1.28,
+      walkDur: 1.18,
+      runDur: 0.78,
+      atkDur: 0.68,
+      style: 'boss',
+    },
+  ];
+
+  // UV Atlas Rects [u0, v0, u1, v1] matching assetManager.getZombieMaterial (flipY=true)
+  const UV = {
+    gear: [0.03, 0.03, 0.47, 0.47],
+    uniform: [0.53, 0.03, 0.97, 0.47],
+    vest: [0.03, 0.53, 0.47, 0.97],
+    head: [0.53, 0.53, 0.74, 0.97],
+    visor: [0.77, 0.53, 0.97, 0.97],
+  };
+
+  for (const spec of ZOMBIE_SPECS) {
+    const root = new THREE.Group();
+    root.name = `${spec.id}_Root`;
+
+    const mkBone = (name, x, y, z, parent) => {
+      const b = new THREE.Bone();
+      b.name = name;
+      b.position.set(x, y, z);
+      if (parent) parent.add(b);
+      return b;
+    };
+
+    const cw = spec.chestScale[0];
+    const bRoot = mkBone('root', 0, 0, 0, null);
+    const bHips = mkBone('hips', 0, 0.90, 0, bRoot);
+    const bSpine = mkBone('spine', 0, 0.14, 0, bHips);
+    const bChest = mkBone('chest', 0, 0.22, 0, bSpine);
+    const bNeck = mkBone('neck', 0, 0.23, -0.02, bChest);
+    const bHead = mkBone('head', 0, 0.11, -0.02, bNeck);
+    const bClavL = mkBone('clavicle_L', -0.08 * cw, 0.17, 0, bChest);
+    const bUpperArmL = mkBone('upperarm_L', -0.15 * cw, -0.02, 0, bClavL);
+    const bForeArmL = mkBone('forearm_L', -0.02, -0.26 * spec.armScale, -0.03, bUpperArmL);
+    const bHandL = mkBone('hand_L', 0, -0.25 * spec.armScale, -0.05, bForeArmL);
+    const bClavR = mkBone('clavicle_R', 0.08 * cw, 0.17, 0, bChest);
+    const bUpperArmR = mkBone('upperarm_R', 0.15 * cw, -0.02, 0, bClavR);
+    const bForeArmR = mkBone('forearm_R', 0.02, -0.26 * spec.armScale, -0.03, bUpperArmR);
+    const bHandR = mkBone('hand_R', 0, -0.25 * spec.armScale, -0.05, bForeArmR);
+    const legSpread = spec.style === 'brute' || spec.style === 'boss' ? 0.14 : 0.11;
+    const bThighL = mkBone('thigh_L', -legSpread, -0.04, 0, bHips);
+    const bCalfL = mkBone('calf_L', 0, -0.41, 0, bThighL);
+    const bFootL = mkBone('foot_L', 0, -0.39, 0, bCalfL);
+    const bToeL = mkBone('toe_L', 0, -0.04, -0.12, bFootL);
+    const bThighR = mkBone('thigh_R', legSpread, -0.04, 0, bHips);
+    const bCalfR = mkBone('calf_R', 0, -0.41, 0, bThighR);
+    const bFootR = mkBone('foot_R', 0, -0.39, 0, bCalfR);
+    const bToeR = mkBone('toe_R', 0, -0.04, -0.12, bFootR);
+
+    const bones = [
+      bRoot, bHips, bSpine, bChest, bNeck, bHead,
+      bClavL, bUpperArmL, bForeArmL, bHandL,
+      bClavR, bUpperArmR, bForeArmR, bHandR,
+      bThighL, bCalfL, bFootL, bToeL,
+      bThighR, bCalfR, bFootR, bToeR,
+    ];
+    const B = Object.fromEntries(bones.map((b, i) => [b.name, i]));
+    root.add(bRoot);
+    root.updateMatrixWorld(true);
+
+    const wp = (b) => {
+      const v = new THREE.Vector3();
+      b.getWorldPosition(v);
+      return v;
+    };
+
+    const buildZombieLod = (lod) => {
+      const parts = [];
+      const seg = lod === 0 ? 8 : lod === 1 ? 6 : 4;
+      const addPart = (geo, mat4, uvRect, boneA, boneB = null, wFn = null) => {
+        const n = normalizeGeo(geo, mat4, uvRect);
+        attachSkin(n, boneA, boneB, wFn);
+        parts.push(n);
+        geo.dispose();
+      };
+      const addLimb = (pA, pB, rTop, rBot, uv, boneA) => {
+        const mid = pA.clone().lerp(pB, 0.5);
+        const len = pA.distanceTo(pB);
+        const dir = pB.clone().sub(pA).normalize();
+        const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+        const m = new THREE.Matrix4().compose(mid, q, new THREE.Vector3(1, 1, 1));
+        addPart(new THREE.CylinderGeometry(rTop, rBot, len * 1.06, Math.max(4, seg)), m, uv, boneA);
+      };
+
+      const pHips = wp(bHips);
+      const pSpine = wp(bSpine);
+      const pChest = wp(bChest);
+      const pHead = wp(bHead);
+      const pUArmL = wp(bUpperArmL);
+      const pFArmL = wp(bForeArmL);
+      const pHandL = wp(bHandL);
+      const pUArmR = wp(bUpperArmR);
+      const pFArmR = wp(bForeArmR);
+      const pHandR = wp(bHandR);
+      const pThighL = wp(bThighL);
+      const pCalfL = wp(bCalfL);
+      const pFootL = wp(bFootL);
+      const pThighR = wp(bThighR);
+      const pCalfR = wp(bCalfR);
+      const pFootR = wp(bFootR);
+
+      const lt = spec.limbThick;
+      // Pelvis & abdomen
+      addPart(new THREE.BoxGeometry(0.36 * cw * 0.88, 0.18, 0.23 * spec.chestScale[2]), makeTransform(pHips.x, pHips.y + 0.01, pHips.z), UV.gear, B.hips);
+      addPart(new THREE.BoxGeometry(0.33 * cw * 0.86, 0.24, 0.22 * spec.chestScale[2]), makeTransform(pSpine.x, pSpine.y + 0.06, pSpine.z), UV.uniform, B.spine, B.chest, (_x, y) => (y - pSpine.y) / 0.22);
+      // Chest
+      addPart(new THREE.BoxGeometry(0.42 * cw, 0.34 * spec.chestScale[1], 0.26 * spec.chestScale[2]), makeTransform(pChest.x, pChest.y + 0.06, pChest.z), UV.vest, B.chest);
+
+      // Head & jaw + glowing eyes
+      const headScale = spec.style === 'brute' ? 1.12 : spec.style === 'boss' ? 1.18 : 1.0;
+      addPart(new THREE.BoxGeometry(0.11, 0.11, 0.11), makeTransform(0, pHead.y - 0.08, -0.01), UV.head, B.neck);
+      addPart(new THREE.BoxGeometry(0.24 * headScale, 0.26 * headScale, 0.25 * headScale), makeTransform(0, pHead.y + 0.05, -0.02), UV.head, B.head);
+      // Glowing eyes (UV.visor)
+      addPart(new THREE.BoxGeometry(0.06 * headScale, 0.045 * headScale, 0.03), makeTransform(-0.055 * headScale, pHead.y + 0.065, -0.14 * headScale - 0.01), UV.visor, B.head);
+      addPart(new THREE.BoxGeometry(0.06 * headScale, 0.045 * headScale, 0.03), makeTransform(0.055 * headScale, pHead.y + 0.065, -0.14 * headScale - 0.01), UV.visor, B.head);
+
+      // Distinctive silhouette features per zombie type
+      if (spec.style === 'walker') {
+        // Asymmetrical torn jacket shoulder & exposed rib bars on LOD0
+        addPart(new THREE.BoxGeometry(0.14, 0.09, 0.22), makeTransform(-0.22, pChest.y + 0.16, 0.02, 0, 0, 0.18), UV.gear, B.chest);
+        if (lod <= 1) {
+          addPart(new THREE.BoxGeometry(0.26, 0.05, 0.04), makeTransform(0.0, pSpine.y + 0.14, -0.13), UV.gear, B.chest);
+          addPart(new THREE.BoxGeometry(0.24, 0.045, 0.04), makeTransform(0.0, pSpine.y + 0.05, -0.13), UV.gear, B.spine);
+        }
+      } else if (spec.style === 'runner') {
+        // Feral dorsal spine fins & jagged extended claws
+        addPart(new THREE.ConeGeometry(0.045, 0.19, 4), makeTransform(0, pChest.y + 0.22, 0.16, 0.72), UV.gear, B.chest);
+        if (lod <= 1) {
+          addPart(new THREE.ConeGeometry(0.038, 0.16, 4), makeTransform(0, pChest.y + 0.08, 0.17, 0.85), UV.gear, B.chest);
+          addPart(new THREE.ConeGeometry(0.035, 0.14, 4), makeTransform(0, pSpine.y + 0.06, 0.14, 0.90), UV.gear, B.spine);
+        }
+        addPart(new THREE.ConeGeometry(0.026, 0.14, 4), makeTransform(pHandL.x, pHandL.y - 0.10, pHandL.z - 0.06, -2.5), UV.visor, B.hand_L);
+        addPart(new THREE.ConeGeometry(0.026, 0.14, 4), makeTransform(pHandR.x, pHandR.y - 0.10, pHandR.z - 0.06, -2.5), UV.visor, B.hand_R);
+      } else if (spec.style === 'brute') {
+        // Heavy riot shoulder pauldrons, cracked chest plate & collar guard
+        addPart(new THREE.BoxGeometry(0.24, 0.22, 0.30), makeTransform(pUArmL.x - 0.02, pUArmL.y + 0.06, 0, 0, 0, 0.2), UV.gear, B.upperarm_L);
+        addPart(new THREE.BoxGeometry(0.24, 0.22, 0.30), makeTransform(pUArmR.x + 0.02, pUArmR.y + 0.06, 0, 0, 0, -0.2), UV.gear, B.upperarm_R);
+        addPart(new THREE.BoxGeometry(0.46, 0.28, 0.09), makeTransform(0, pChest.y + 0.08, -0.20), UV.gear, B.chest);
+        addPart(new THREE.BoxGeometry(0.32, 0.12, 0.28), makeTransform(0, pHead.y + 0.16, 0.02), UV.gear, B.head);
+      } else if (spec.style === 'explosive') {
+        // Bloated abdomen + glowing asymmetric toxic pustules / bulbs (UV.visor!)
+        addPart(new THREE.IcosahedronGeometry(0.22, lod === 0 ? 1 : 0), makeTransform(0, pSpine.y + 0.06, -0.06, 0, 0, 0, 1.15, 0.95, 1.12), UV.visor, B.spine);
+        addPart(new THREE.IcosahedronGeometry(0.11, 0), makeTransform(0.16, pChest.y + 0.18, 0.09), UV.visor, B.chest);
+        addPart(new THREE.IcosahedronGeometry(0.10, 0), makeTransform(-0.15, pChest.y + 0.06, -0.14), UV.visor, B.chest);
+        if (lod <= 1) {
+          addPart(new THREE.IcosahedronGeometry(0.13, 0), makeTransform(0.0, pChest.y + 0.12, 0.20), UV.visor, B.chest);
+          addPart(new THREE.IcosahedronGeometry(0.075, 0), makeTransform(-0.18, pChest.y + 0.22, 0.08), UV.visor, B.chest);
+        }
+      } else if (spec.style === 'boss') {
+        // Horned skull helm, spiked pauldrons, glowing chest core & dorsal spines
+        addPart(new THREE.BoxGeometry(0.14, 0.14, 0.08), makeTransform(0, pChest.y + 0.09, -0.19, 0, 0, Math.PI / 4), UV.visor, B.chest);
+        addPart(new THREE.ConeGeometry(0.055, 0.30, 5), makeTransform(-0.17, pHead.y + 0.22, -0.04, -0.35, 0, 0.65), UV.visor, B.head);
+        addPart(new THREE.ConeGeometry(0.055, 0.30, 5), makeTransform(0.17, pHead.y + 0.22, -0.04, -0.35, 0, -0.65), UV.visor, B.head);
+        addPart(new THREE.BoxGeometry(0.28, 0.22, 0.30), makeTransform(pUArmL.x - 0.03, pUArmL.y + 0.08, 0, 0, 0, 0.22), UV.gear, B.upperarm_L);
+        addPart(new THREE.BoxGeometry(0.28, 0.22, 0.30), makeTransform(pUArmR.x + 0.03, pUArmR.y + 0.08, 0, 0, 0, -0.22), UV.gear, B.upperarm_R);
+        addPart(new THREE.ConeGeometry(0.05, 0.22, 4), makeTransform(pUArmL.x - 0.10, pUArmL.y + 0.24, 0, 0, 0, 0.35), UV.gear, B.upperarm_L);
+        addPart(new THREE.ConeGeometry(0.05, 0.22, 4), makeTransform(pUArmR.x + 0.10, pUArmR.y + 0.24, 0, 0, 0, -0.35), UV.gear, B.upperarm_R);
+        if (lod <= 1) {
+          addPart(new THREE.ConeGeometry(0.055, 0.26, 4), makeTransform(0, pChest.y + 0.24, 0.20, 0.62), UV.gear, B.chest);
+          addPart(new THREE.ConeGeometry(0.045, 0.20, 4), makeTransform(0, pSpine.y + 0.14, 0.19, 0.78), UV.gear, B.spine);
+        }
+      }
+
+      // Arms & hands
+      addLimb(pUArmL, pFArmL, 0.068 * lt, 0.056 * lt, UV.uniform, B.upperarm_L);
+      addLimb(pFArmL, pHandL, 0.056 * lt, 0.048 * lt, UV.head, B.forearm_L);
+      addPart(new THREE.BoxGeometry(0.082 * lt, 0.10 * lt, 0.095 * lt), makeTransform(pHandL.x, pHandL.y - 0.02, pHandL.z - 0.02), UV.head, B.hand_L);
+
+      addLimb(pUArmR, pFArmR, 0.068 * lt, 0.056 * lt, UV.uniform, B.upperarm_R);
+      addLimb(pFArmR, pHandR, 0.056 * lt, 0.048 * lt, UV.head, B.forearm_R);
+      addPart(new THREE.BoxGeometry(0.082 * lt, 0.10 * lt, 0.095 * lt), makeTransform(pHandR.x, pHandR.y - 0.02, pHandR.z - 0.02), UV.head, B.hand_R);
+
+      // Legs & boots
+      addLimb(pThighL, pCalfL, 0.092 * lt, 0.074 * lt, UV.gear, B.thigh_L);
+      addLimb(pCalfL, pFootL, 0.072 * lt, 0.058 * lt, UV.gear, B.calf_L);
+      addPart(new THREE.BoxGeometry(0.11 * lt, 0.10, 0.22), makeTransform(pFootL.x, pFootL.y - 0.01, pFootL.z - 0.05), UV.gear, B.foot_L, B.toe_L, (_x, _y, z) => (z < pFootL.z - 0.07 ? 0.8 : 0.0));
+
+      addLimb(pThighR, pCalfR, 0.092 * lt, 0.074 * lt, UV.gear, B.thigh_R);
+      addLimb(pCalfR, pFootR, 0.072 * lt, 0.058 * lt, UV.gear, B.calf_R);
+      addPart(new THREE.BoxGeometry(0.11 * lt, 0.10, 0.22), makeTransform(pFootR.x, pFootR.y - 0.01, pFootR.z - 0.05), UV.gear, B.foot_R, B.toe_R, (_x, _y, z) => (z < pFootR.z - 0.07 ? 0.8 : 0.0));
+
+      return mergeList(parts);
+    };
+
+    const matZombie = makeMat('mat_zombie', spec.color, 0.80, 0.12);
+    const skeleton = new THREE.Skeleton(bones);
+    for (let lod = 0; lod < 3; lod++) {
+      const geo = buildZombieLod(lod);
+      const mesh = new THREE.SkinnedMesh(geo, matZombie);
+      mesh.name = `Zombie_LOD${lod}`;
+      mesh.bind(skeleton);
+      root.add(mesh);
+    }
+
+    const h = spec.hunch;
+    const isRunner = spec.style === 'runner';
+    const isBrute = spec.style === 'brute';
+
+    const idleClip = new THREE.AnimationClip('idle', 2.0, [
+      posTrack('hips', [0, 1.0, 2.0], [[0, 0.90, 0], [0, 0.875, 0], [0, 0.90, 0]]),
+      quatTrack('spine', [0, 1.0, 2.0], [[h, 0.04, 0.03], [h + 0.06, -0.04, -0.03], [h, 0.04, 0.03]]),
+      quatTrack('upperarm_L', [0, 1.0, 2.0], [[1.28, -0.10, 0.08], [1.38, -0.06, 0.08], [1.28, -0.10, 0.08]]),
+      quatTrack('upperarm_R', [0, 1.0, 2.0], [[1.22, 0.10, -0.08], [1.32, 0.06, -0.08], [1.22, 0.10, -0.08]]),
+      quatTrack('head', [0, 1.0, 2.0], [[-0.10, 0.08, 0.06], [-0.04, -0.08, -0.06], [-0.10, 0.08, 0.06]]),
+    ]);
+
+    const wd = spec.walkDur;
+    const walkClip = new THREE.AnimationClip('walk', wd, [
+      posTrack('hips', [0, wd * 0.25, wd * 0.5, wd * 0.75, wd], [[0, 0.89, 0], [0, 0.92, 0], [0, 0.87, 0], [0, 0.91, 0], [0, 0.89, 0]]),
+      quatTrack('thigh_L', [0, wd * 0.25, wd * 0.5, wd * 0.75, wd], [[0.46, 0, 0], [0.04, 0, 0], [-0.42, 0, 0], [0.10, 0, 0], [0.46, 0, 0]]),
+      quatTrack('calf_L', [0, wd * 0.25, wd * 0.5, wd * 0.75, wd], [[-0.16, 0, 0], [-0.08, 0, 0], [-0.26, 0, 0], [-0.52, 0, 0], [-0.16, 0, 0]]),
+      quatTrack('thigh_R', [0, wd * 0.25, wd * 0.5, wd * 0.75, wd], [[-0.42, 0, 0], [0.10, 0, 0], [0.46, 0, 0], [0.04, 0, 0], [-0.42, 0, 0]]),
+      quatTrack('calf_R', [0, wd * 0.25, wd * 0.5, wd * 0.75, wd], [[-0.26, 0, 0], [-0.52, 0, 0], [-0.16, 0, 0], [-0.08, 0, 0], [-0.26, 0, 0]]),
+      quatTrack('spine', [0, wd * 0.5, wd], [[h + 0.06, -0.10, 0.05], [h + 0.06, 0.10, -0.05], [h + 0.06, -0.10, 0.05]]),
+      quatTrack('upperarm_L', [0, wd * 0.5, wd], [[1.36, -0.08, 0.08], [1.48, -0.04, 0.08], [1.36, -0.08, 0.08]]),
+      quatTrack('upperarm_R', [0, wd * 0.5, wd], [[1.44, 0.08, -0.08], [1.28, 0.04, -0.08], [1.44, 0.08, -0.08]]),
+    ]);
+
+    const rd = spec.runDur;
+    const runClip = new THREE.AnimationClip('run', rd, [
+      posTrack('hips', [0, rd * 0.25, rd * 0.5, rd * 0.75, rd], [[0, 0.86, 0], [0, 0.94, 0], [0, 0.86, 0], [0, 0.94, 0], [0, 0.86, 0]]),
+      quatTrack('thigh_L', [0, rd * 0.25, rd * 0.5, rd * 0.75, rd], [[0.84, 0, 0], [0.10, 0, 0], [-0.74, 0, 0], [0.22, 0, 0], [0.84, 0, 0]]),
+      quatTrack('calf_L', [0, rd * 0.25, rd * 0.5, rd * 0.75, rd], [[-0.36, 0, 0], [-0.14, 0, 0], [-0.54, 0, 0], [-0.94, 0, 0], [-0.36, 0, 0]]),
+      quatTrack('thigh_R', [0, rd * 0.25, rd * 0.5, rd * 0.75, rd], [[-0.74, 0, 0], [0.22, 0, 0], [0.84, 0, 0], [0.10, 0, 0], [-0.74, 0, 0]]),
+      quatTrack('calf_R', [0, rd * 0.25, rd * 0.5, rd * 0.75, rd], [[-0.54, 0, 0], [-0.94, 0, 0], [-0.36, 0, 0], [-0.14, 0, 0], [-0.54, 0, 0]]),
+      quatTrack('spine', [0, rd * 0.5, rd], [[h + (isRunner ? 0.26 : 0.16), -0.12, 0], [h + (isRunner ? 0.26 : 0.16), 0.12, 0], [h + (isRunner ? 0.26 : 0.16), -0.12, 0]]),
+      quatTrack('upperarm_L', [0, rd * 0.5, rd], [[1.52, -0.16, 0.12], [1.18, -0.16, 0.12], [1.52, -0.16, 0.12]]),
+      quatTrack('upperarm_R', [0, rd * 0.5, rd], [[1.18, 0.16, -0.12], [1.52, 0.16, -0.12], [1.18, 0.16, -0.12]]),
+    ]);
+
+    const ad = spec.atkDur;
+    const attackClip = new THREE.AnimationClip('attack', ad, [
+      quatTrack('spine', [0, ad * 0.35, ad * 0.68, ad], [[h, 0, 0], [h - 0.18, isBrute ? 0 : 0.18, 0], [h + 0.38, isBrute ? 0 : -0.22, 0], [h, 0, 0]]),
+      quatTrack('upperarm_L', [0, ad * 0.35, ad * 0.68, ad], [[1.28, -0.10, 0.08], [2.45, -0.28, 0.22], [0.82, 0.15, -0.12], [1.28, -0.10, 0.08]]),
+      quatTrack('upperarm_R', [0, ad * 0.35, ad * 0.68, ad], [[1.22, 0.10, -0.08], [2.45, 0.28, -0.22], [0.82, -0.15, 0.12], [1.22, 0.10, -0.08]]),
+      quatTrack('forearm_L', [0, ad * 0.35, ad * 0.68, ad], [[0.32, 0, 0], [0.65, 0, 0], [0.18, 0, 0], [0.32, 0, 0]]),
+      quatTrack('forearm_R', [0, ad * 0.35, ad * 0.68, ad], [[0.32, 0, 0], [0.65, 0, 0], [0.18, 0, 0], [0.32, 0, 0]]),
+    ]);
+
+    const hitClip = new THREE.AnimationClip('hit', 0.28, [
+      quatTrack('spine', [0, 0.08, 0.28], [[h, 0, 0], [h - 0.32, 0.20, -0.12], [h, 0, 0]]),
+      quatTrack('head', [0, 0.08, 0.28], [[0, 0, 0], [-0.34, 0.24, 0], [0, 0, 0]]),
+    ]);
+
+    const deathClip = new THREE.AnimationClip('death', 0.85, [
+      posTrack('hips', [0, 0.28, 0.62, 0.85], [[0, 0.90, 0], [0, 0.68, 0.18], [0, 0.20, 0.42], [0, 0.15, 0.46]]),
+      quatTrack('hips', [0, 0.28, 0.62, 0.85], [[0, 0, 0], [0.46, 0.08, 0.12], [1.38, 0.12, 0.14], [1.54, 0.12, 0.14]]),
+      quatTrack('spine', [0, 0.45, 0.85], [[h, 0, 0], [-0.18, 0.10, 0], [-0.05, 0.10, 0]]),
+      quatTrack('upperarm_L', [0, 0.5, 0.85], [[1.28, -0.10, 0.08], [0.22, -0.22, 0.58], [0.08, -0.22, 0.88]]),
+      quatTrack('upperarm_R', [0, 0.5, 0.85], [[1.22, 0.10, -0.08], [0.22, 0.22, -0.58], [0.08, 0.22, -0.88]]),
+    ]);
+
+    await exportGlb(spec.id, `characters/${spec.id}.glb`, root, {
+      category: 'zombie',
+      lodLevels: 3,
+      animations: [idleClip, walkClip, runClip, attackClip, hitClip, deathClip],
+      extra: { budgetMaxKB: 320, zombieType: spec.style },
+    });
+  }
+}
+
 async function main() {
   ensureDir(OUT_ROOT);
   await buildSoldierGlb();
+  await buildStage4ZombiesGlbs();
   await buildFpArmsGlb();
   await buildM4A1Glb();
   await buildP320Glb();
@@ -2598,7 +2924,7 @@ async function main() {
 
   const totalSizeKB = +manifestEntries.reduce((acc, e) => acc + e.sizeKB, 0).toFixed(2);
   const manifest = {
-    version: '2.0-stage3',
+    version: '2.0-stage4',
     generatedBy: 'scripts/build_vertical_slice_assets.mjs',
     license: 'MIT',
     totalAssets: manifestEntries.length,

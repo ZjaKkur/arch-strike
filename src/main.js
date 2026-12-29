@@ -14,7 +14,7 @@ import { renderSettings } from './ui/settingsUI.js';
 import { audio } from './audio/audioEngine.js';
 import { escapeHtml } from './utils/dispose3d.js';
 import { assetManager } from './assets/assetManager.js';
-import { invalidateAllWeaponThumbnails } from './weapons/weaponThumbnailer.js';
+import { invalidateAllWeaponThumbnails, releaseThumbnailerContext } from './weapons/weaponThumbnailer.js';
 
 let currentView = 'lobby';
 let activeGunsmithWeaponId = 'm4a1';
@@ -105,10 +105,19 @@ function showView(viewId) {
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${viewId}`));
   refreshHeader();
 
-  if (viewId !== 'gunsmith' && armoryScene) armoryScene.stop();
+  if (viewId !== 'gunsmith' && armoryScene) {
+    armoryScene.dispose();
+    armoryScene = null;
+    const gsWrap = document.getElementById('gunsmith-canvas-wrap');
+    if (gsWrap) gsWrap.innerHTML = '';
+  }
   if (viewId !== 'game' && fpsEngine) {
     fpsEngine.dispose();
     fpsEngine = null;
+    const fWrap = document.getElementById('fps-canvas-wrap');
+    if (fWrap) fWrap.innerHTML = '';
+    const hRoot = document.getElementById('hud-root');
+    if (hRoot) { hRoot.innerHTML = ''; hRoot._hudSig = ''; hRoot._refs = null; }
   }
 
   const actions = buildActions();
@@ -117,8 +126,15 @@ function showView(viewId) {
   } else if (viewId === 'armory') {
     renderArmory(document.getElementById('view-armory'), actions);
   } else if (viewId === 'gunsmith') {
+    releaseThumbnailerContext();
+    const gsWrap = document.getElementById('gunsmith-canvas-wrap');
+    if (armoryScene && !armoryScene.isHealthy()) {
+      armoryScene.dispose();
+      armoryScene = null;
+    }
     if (!armoryScene) {
-      armoryScene = new ArmoryScene(document.getElementById('gunsmith-canvas-wrap'));
+      if (gsWrap) gsWrap.innerHTML = '';
+      armoryScene = new ArmoryScene(gsWrap);
     }
     armoryScene.focusSlot('overview', true);
     armoryScene.start();
@@ -130,6 +146,13 @@ function showView(viewId) {
 
 function startMatch() {
   const st = getState();
+  releaseThumbnailerContext();
+  if (armoryScene) {
+    armoryScene.dispose();
+    armoryScene = null;
+    const gsWrap = document.getElementById('gunsmith-canvas-wrap');
+    if (gsWrap) gsWrap.innerHTML = '';
+  }
   if (fpsEngine) {
     fpsEngine.dispose();
     fpsEngine = null;
@@ -390,6 +413,15 @@ window.__ARCH_STRIKE__ = {
   whenReady: () => preloadPromise || Promise.resolve(true),
   getPerfStats: () => (fpsEngine ? fpsEngine.getPerfStats() : null),
   getEngineDebug: () => (fpsEngine ? fpsEngine.getDebugSnapshot() : null),
+  getGunsmithDebug: () => ({
+    active: Boolean(armoryScene),
+    isHealthy: armoryScene ? armoryScene.isHealthy() : false,
+    isContextLost: armoryScene ? armoryScene.isContextLost() : false,
+    contextLossCount: armoryScene ? armoryScene.contextLossCount : 0,
+    hasModel: Boolean(armoryScene?.currentModel),
+    canvasCount: document.querySelectorAll('#gunsmith-canvas-wrap canvas').length,
+    glCanvasCount: document.querySelectorAll('#gunsmith-canvas-wrap canvas, #fps-canvas-wrap canvas').length,
+  }),
   setDebugPose: (opts) => (fpsEngine ? fpsEngine.setDebugPose(opts) : null),
   getLastBenchmark: () => lastBenchmarkReport,
   runBenchmark: (opts) => triggerBenchmarkFlow(opts),

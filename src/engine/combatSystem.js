@@ -91,9 +91,9 @@ export class CombatSystem {
     return true;
   }
 
-  spawnTracer(from, to, color = '#fde68a', dur = 0.08) {
+  spawnTracer(from, to, color = '#fde68a', dur = 0.08, camOffset = null) {
     if (this.fxPool) {
-      this.fxPool.spawnTracer(from, to, color, dur);
+      this.fxPool.spawnTracer(from, to, color, dur, camOffset);
       return;
     }
     const dist = from.distanceTo(to);
@@ -130,7 +130,7 @@ export class CombatSystem {
     this.impacts.push({ mesh, life: 0.22, maxLife: 0.22 });
   }
 
-  fireWeapon({ origin, direction, stats, weaponDef, muzzleWorld, bots, isAds, moving, crouching = false, onHitBot }) {
+  fireWeapon({ origin, direction, stats, weaponDef, muzzleWorld, muzzleCamOffset = null, bots, player = null, isAds, moving, crouching = false, onHitBot, onPlayerDamage = null }) {
     const pellets = stats.pellets || 1;
     const baseSpread = (100 - stats.accuracy) * 0.0009;
     const bipodBonus = stats.hasBipod && crouching && !moving ? 0.52 : 1.0;
@@ -142,6 +142,8 @@ export class CombatSystem {
     let anyHit = false;
     let anyHeadshot = false;
     let anyKill = false;
+    let barrelExploded = false;
+    const barrelsHitThisShot = new Set();
 
     for (let p = 0; p < pellets; p++) {
       const dir = direction.clone();
@@ -164,9 +166,29 @@ export class CombatSystem {
         }
       }
 
+      // Check explosive barrels along ray
+      let bestBarrel = null;
+      let bestT = wallDist;
+      const barrels = this.mapData.explosiveBarrels;
+      if (barrels && barrels.length > 0) {
+        for (const bar of barrels) {
+          if (!bar.alive) continue;
+          const r = (bar.radius || 0.42) * 1.15;
+          const box = {
+            minX: bar.pos.x - r, maxX: bar.pos.x + r,
+            minY: bar.pos.y, maxY: bar.pos.y + (bar.height || 1.24),
+            minZ: bar.pos.z - r, maxZ: bar.pos.z + r,
+          };
+          const t = rayIntersectAABB(origin, dir, box);
+          if (t !== null && t > 0.15 && t < bestT) {
+            bestT = t;
+            bestBarrel = bar;
+          }
+        }
+      }
+
       // Check bots along ray
       let bestBot = null;
-      let bestT = wallDist;
       let bestHead = false;
       for (const b of bots) {
         if (!isEnemyTarget(b, 'blue')) continue;
@@ -176,12 +198,13 @@ export class CombatSystem {
           bestBot = b;
           bestT = hit.t;
           bestHead = hit.headshot;
+          bestBarrel = null;
         }
       }
 
       const endPoint = origin.clone().addScaledVector(dir, bestT);
       const tStart = muzzleWorld || origin.clone().addScaledVector(dir, 0.7);
-      this.spawnTracer(tStart, endPoint, stats.tracerColor || '#fde68a', 0.075);
+      this.spawnTracer(tStart, endPoint, stats.tracerColor || '#fde68a', 0.085, muzzleCamOffset);
 
       if (bestBot) {
         anyHit = true;
@@ -199,6 +222,17 @@ export class CombatSystem {
         const killed = onHitBot(bestBot, dmg, bestHead, weaponDef.name);
         if (killed) anyKill = true;
         this.spawnImpact(endPoint, bestHead ? '#facc15' : '#ef4444', bestHead ? 0.22 : 0.16);
+      } else if (bestBarrel) {
+        anyHit = true;
+        this.spawnImpact(endPoint, '#f97316', 0.18);
+        if (!barrelsHitThisShot.has(bestBarrel.id)) {
+          barrelsHitThisShot.add(bestBarrel.id);
+          const boom = this.damageBarrel(bestBarrel, 1, { bots, player, onHitBot, onPlayerDamage });
+          if (boom) {
+            barrelExploded = true;
+            anyKill = anyKill || boom.killedAny;
+          }
+        }
       } else if (bestT < stats.range) {
         this.spawnImpact(endPoint, '#cbd5e1', 0.13);
       }
@@ -207,7 +241,7 @@ export class CombatSystem {
     if (anyHit) {
       audio.playHitmarker(anyHeadshot, anyKill);
     }
-    return { anyHit, anyHeadshot, anyKill };
+    return { anyHit, anyHeadshot, anyKill, barrelExploded };
   }
 
   meleeAttack({ origin, direction, meleeDef, bots, onHitBot }) {
@@ -305,9 +339,9 @@ export class CombatSystem {
     audio.playExplosion();
   }
 
-  update(dt, { bots, player, cameraPos = null, onHitBot, onPlayerDamage }) {
+  update(dt, { bots, player, camera = null, cameraPos = null, onHitBot, onPlayerDamage }) {
     if (this.fxPool) {
-      this.fxPool.update(dt, cameraPos);
+      this.fxPool.update(dt, camera || cameraPos);
     }
     // Update tracers (fallback path)
     for (let i = this.tracers.length - 1; i >= 0; i--) {
@@ -501,11 +535,82 @@ export class CombatSystem {
         onHitBot(b, Math.max(15, dmg), false, eq.name);
       }
     }
+    // Chain-detonate nearby explosive barrels
+    if (this.mapData.explosiveBarrels) {
+      for (const bar of this.mapData.explosiveBarrels) {
+        if (!bar.alive) continue;
+        if (Math.hypot(bar.pos.x - p.pos.x, bar.pos.z - p.pos.z) <= eq.radius + 1.2) {
+          this.detonateBarrel(bar, { bots, player, onHitBot, onPlayerDamage });
+        }
+      }
+    }
     // Mild self-damage if standing right on grenade
     const pd = player.pos.distanceTo(p.pos);
     if (pd < eq.radius * 0.65 && onPlayerDamage) {
       onPlayerDamage(Math.round(eq.damage * 0.25 * (1 - pd / eq.radius)), p.pos);
     }
+  }
+
+  damageBarrel(barrel, hits = 1, ctx = {}) {
+    if (!barrel || !barrel.alive) return null;
+    barrel.hits = Math.min(barrel.maxHits || 3, (barrel.hits || 0) + hits);
+    const bodyInst = this.mapData.explosiveBarrelBodyInst;
+    if (barrel.hits < (barrel.maxHits || 3)) {
+      if (bodyInst && typeof bodyInst.setColorAt === 'function') {
+        const col = new THREE.Color(barrel.hits === 1 ? '#f97316' : '#facc15');
+        bodyInst.setColorAt(barrel.index, col);
+        if (bodyInst.instanceColor) bodyInst.instanceColor.needsUpdate = true;
+      }
+      return null;
+    }
+    return this.detonateBarrel(barrel, ctx);
+  }
+
+  detonateBarrel(barrel, { bots = [], player = null, onHitBot = null, onPlayerDamage = null } = {}) {
+    if (!barrel || !barrel.alive) return null;
+    barrel.alive = false;
+    const hideMat = new THREE.Matrix4().makeScale(0, 0, 0);
+    const bodyInst = this.mapData.explosiveBarrelBodyInst;
+    const bandInst = this.mapData.explosiveBarrelBandInst;
+    if (bodyInst) {
+      bodyInst.setMatrixAt(barrel.index, hideMat);
+      bodyInst.instanceMatrix.needsUpdate = true;
+    }
+    if (bandInst) {
+      bandInst.setMatrixAt(barrel.index, hideMat);
+      bandInst.instanceMatrix.needsUpdate = true;
+    }
+    const boomPos = new THREE.Vector3(barrel.pos.x, barrel.pos.y + 0.65, barrel.pos.z);
+    const radius = 6.8;
+    this.spawnExplosionFx(boomPos, radius, '#ef4444');
+    let killedAny = false;
+    if (onHitBot) {
+      for (const b of bots) {
+        if (!b.alive) continue;
+        const d = Math.hypot(b.pos.x - barrel.pos.x, b.pos.z - barrel.pos.z);
+        if (d <= radius) {
+          const dmg = Math.max(25, Math.round(145 * (1 - d / (radius * 1.15))));
+          if (onHitBot(b, dmg, false, 'Barril Explosivo')) killedAny = true;
+        }
+      }
+    }
+    if (player && onPlayerDamage) {
+      const pd = player.pos.distanceTo(boomPos);
+      if (pd < radius * 0.72) {
+        onPlayerDamage(Math.round(55 * (1 - pd / (radius * 0.85))), boomPos);
+      }
+    }
+    // Chain reaction
+    if (this.mapData.explosiveBarrels) {
+      for (const other of this.mapData.explosiveBarrels) {
+        if (!other.alive || other.id === barrel.id) continue;
+        if (Math.hypot(other.pos.x - barrel.pos.x, other.pos.z - barrel.pos.z) <= 5.5) {
+          const sub = this.detonateBarrel(other, { bots, player, onHitBot, onPlayerDamage });
+          if (sub && sub.killedAny) killedAny = true;
+        }
+      }
+    }
+    return { exploded: true, killedAny };
   }
 
   clearAll() {

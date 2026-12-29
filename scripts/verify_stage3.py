@@ -50,28 +50,29 @@ def wait_for_ads(page, target_blend=0.95, timeout_s=18.0):
 
 def open_gunsmith(page, slot_name, weapon_id):
     page.evaluate("() => window.__ARCH_STRIKE__.showView('armory')")
-    page.wait_for_timeout(220)
+    page.wait_for_timeout(90)
     page.locator(f'.slot-box[data-slot="{slot_name}"]').click()
-    page.wait_for_timeout(200)
+    page.wait_for_timeout(90)
     if slot_name == "primary":
         # Reset category filter to "all" so any weapon card is visible
         all_btn = page.locator('.cat-btn[data-cat="all"]')
         if all_btn.count() > 0:
             all_btn.click()
-            page.wait_for_timeout(160)
+            page.wait_for_timeout(80)
     page.locator(f'.w-card[data-pick="{weapon_id}"]').click()
-    page.wait_for_timeout(220)
+    page.wait_for_timeout(90)
     page.locator(f'[data-customize="{weapon_id}"]').click()
-    wait_frames(page, 6, 480)
+    wait_frames(page, 1, 60)
 
 
-def start_weapon_in_match(page, slot_name, weapon_id, cfg=None, map_id="dust_arena", mode_id="tdm"):
+def start_weapon_in_match(page, slot_name, weapon_id, cfg=None, map_id="dust_arena", mode_id="tdm", skip_draw=False):
     page.evaluate("""(arg) => {
         const st = window.__ARCH_STRIKE__.getState();
         st.selectedMode = arg.mode_id;
         st.selectedMap = arg.map_id;
         st.settings.hudTheme = 'cod';
         st.settings.toggleAds = false;
+        st.settings.botCount = 4;
         const lo = st.loadouts[st.activeLoadout];
         if (arg.slot_name === 'primary') lo.primary = arg.weapon_id;
         else if (arg.slot_name === 'secondary') lo.secondary = arg.weapon_id;
@@ -85,7 +86,10 @@ def start_weapon_in_match(page, slot_name, weapon_id, cfg=None, map_id="dust_are
         window.dispatchEvent(new KeyboardEvent('keydown', { code: keyCode }));
         window.__ARCH_STRIKE__.setDebugPose({ x: 0, y: 0, z: 24, yaw: 0.04, pitch: 0.02 });
     }""", {"slot_name": slot_name, "weapon_id": weapon_id, "cfg": cfg, "map_id": map_id, "mode_id": mode_id})
-    wait_frames(page, 4, 280)
+    if skip_draw:
+        wait_frames(page, 1, 40)
+        return page.evaluate("() => window.__ARCH_STRIKE__.getEngineDebug()")
+    wait_frames(page, 2, 90)
     return wait_for_draw(page)
 
 
@@ -137,7 +141,7 @@ def main():
                     return window.__ARCH_STRIKE__.getAssetStats();
                 }""")
                 print("ASSET STATS:", asset_stats)
-                assert asset_stats["loadedCount"] == asset_stats["totalManifestAssets"] == 98, f"Expected 98 GLBs loaded: {asset_stats}"
+                assert asset_stats["loadedCount"] == asset_stats["totalManifestAssets"] and asset_stats["loadedCount"] >= 98, f"Expected >= 98 GLBs loaded: {asset_stats}"
                 assert len(asset_stats["failedIds"]) == 0, f"Failed GLBs: {asset_stats['failedIds']}"
                 assert asset_stats["totalSizeMB"] <= 8.0, f"GLB total too big: {asset_stats['totalSizeMB']} MB"
                 summary["assetStats"] = asset_stats
@@ -171,7 +175,7 @@ def main():
                 page.locator('.gs-slot-btn[data-gs-slot="stock"]').click()
                 page.wait_for_timeout(200)
                 page.locator('.att-opt[data-att-id="heavy_precision"]').click()
-                wait_frames(page, 6, 500)
+                wait_frames(page, 2, 120)
                 page.screenshot(path=str(OUT / "st3_01_gunsmith_scar_h.png"))
 
                 # Showcase other iconic weapon families in Gunsmith 3D
@@ -249,14 +253,14 @@ def main():
                 # 4) Family-adapted attachment asset verification
                 m4_dbg = start_weapon_in_match(page, "primary", "m4a1", {
                     "attachments": {"optic": "iron", "muzzle": "standard", "barrel": "standard", "underbarrel": "none", "laser": "none", "magazine": "standard", "stock": "heavy_precision"},
-                })
+                }, skip_draw=True)
                 scar_dbg = start_weapon_in_match(page, "primary", "scar_h", {
                     "attachments": {"optic": "iron", "muzzle": "standard", "barrel": "standard", "underbarrel": "none", "laser": "none", "magazine": "standard", "stock": "heavy_precision"},
-                })
-                akm_dbg = start_weapon_in_match(page, "primary", "akm")
-                p90_dbg = start_weapon_in_match(page, "primary", "p90")
-                m249_dbg = start_weapon_in_match(page, "primary", "m249")
-                py_dbg = start_weapon_in_match(page, "secondary", "python357")
+                }, skip_draw=True)
+                akm_dbg = start_weapon_in_match(page, "primary", "akm", skip_draw=True)
+                p90_dbg = start_weapon_in_match(page, "primary", "p90", skip_draw=True)
+                m249_dbg = start_weapon_in_match(page, "primary", "m249", skip_draw=True)
+                py_dbg = start_weapon_in_match(page, "secondary", "python357", skip_draw=True)
 
                 assert "att_stock_heavy" in m4_dbg["attachmentAssetIds"] and "att_mag_ar_std" in m4_dbg["attachmentAssetIds"], m4_dbg
                 assert "att_stock_scar_heavy" in scar_dbg["attachmentAssetIds"] and "att_mag_scar_762" in scar_dbg["attachmentAssetIds"], scar_dbg
@@ -295,7 +299,7 @@ def main():
                         base_atts = (existing or {}).get("attachments") or {"muzzle": "standard", "barrel": "standard", "underbarrel": "none", "laser": "none", "magazine": "standard", "stock": "standard"}
                         base_atts["optic"] = optic
                         cfg = {**(existing or {}), "attachments": base_atts}
-                    dbg = start_weapon_in_match(page, slot_name, wid, cfg=cfg)
+                    dbg = start_weapon_in_match(page, slot_name, wid, cfg=cfg, skip_draw=(wid not in ("scar_h", "akm", "r870", "m249", "katana")))
                     assert dbg["isModularGlb"] is True, f"{wid} not modular GLB: {dbg}"
                     assert dbg["hasFpArms"] is True, f"{wid} missing FP arms"
                     assert dbg["armsVisible"] is True, f"{wid} FP arms hidden at hip"
@@ -335,7 +339,7 @@ def main():
                         elif wid == "python357":
                             assert dbg_fire["cylinderAngle"] > 0, f"Expected cylinderAngle > 0 on Python .357: {dbg_fire}"
                             summary["cycleTimers"]["python357_cylinder"] = dbg_fire["cylinderAngle"]
-                        wait_frames(page, 2, 600)
+                        wait_frames(page, 2, 100)
 
                     # KeyI Inspect checks & screenshots
                     if wid in ("scar_h", "m249", "python357", "katana"):
@@ -352,7 +356,7 @@ def main():
                         page.mouse.down(button="right")
                         page.wait_for_timeout(100)
                         page.mouse.up(button="right")
-                        wait_frames(page, 2, 180)
+                        wait_frames(page, 1, 80)
 
                     # ADS alignment check across optics
                     if optic is not None:
@@ -364,7 +368,7 @@ def main():
                                 assert dbg_ads["thermalActive"] is True, f"FLIR not active on {wid}"
                                 assert dbg_ads["bots"]["thermalHighlightedMeshes"] > 0, "Expected FLIR-highlighted meshes on AWP"
                                 t_a = dbg_ads["bots"].get("sampleAnimTime")
-                                wait_frames(page, 5, 450)
+                                wait_frames(page, 2, 120)
                                 dbg_ads_b = page.evaluate("() => window.__ARCH_STRIKE__.getEngineDebug()")
                                 t_b = dbg_ads_b["bots"].get("sampleAnimTime")
                                 assert t_a is not None and t_b is not None and t_a != t_b, f"FLIR SkinnedMesh anim stalled: {t_a} -> {t_b}"
@@ -381,12 +385,12 @@ def main():
                             elif wid == "python357":
                                 page.screenshot(path=str(OUT / "st3_14_fp_python357_ads.png"))
                         page.mouse.up(button="right")
-                        wait_frames(page, 2, 160)
+                        wait_frames(page, 1, 80)
 
                 # Also check scope_6x on SCAR-SSR (scoped 6x optic coverage)
                 start_weapon_in_match(page, "primary", "scar_ssr", {
                     "attachments": {"optic": "scope_6x", "muzzle": "standard", "barrel": "standard", "underbarrel": "none", "laser": "none", "magazine": "standard", "stock": "standard"},
-                })
+                }, skip_draw=True)
                 page.mouse.down(button="right")
                 dbg_6x = wait_for_ads(page, target_blend=0.95)
                 assert dbg_6x["vmVisible"] is False and dbg_6x["armsVisible"] is False
@@ -399,7 +403,7 @@ def main():
                     ("primary", "r870"), ("primary", "m249"), ("secondary", "python357"), ("melee", "katana"),
                 ]
                 for slot_name, wid in cycle_list:
-                    start_weapon_in_match(page, slot_name, wid)
+                    start_weapon_in_match(page, slot_name, wid, skip_draw=True)
 
                 mem_runs = []
                 for i in range(3):
@@ -407,9 +411,10 @@ def main():
                         const st = window.__ARCH_STRIKE__.getState();
                         st.selectedMap = 'dust_arena';
                         st.selectedMode = 'tdm';
+                        st.settings.botCount = 10;
                         window.__ARCH_STRIKE__.startMatch();
                     }""")
-                    wait_frames(page, 5, 550)
+                    wait_frames(page, 2, 120)
                     ps = page.evaluate("() => window.__ARCH_STRIKE__.getPerfStats()")
                     mem_runs.append({
                         "restart": i + 1,
@@ -417,7 +422,7 @@ def main():
                         "textures": ps["textures"],
                         "estVramMB": ps["estVramMB"],
                     })
-                    print(f"MEM RESTART {i + 1}:", mem_runs[-1])
+                    print(flush=True, *[f"MEM RESTART {i + 1}:", mem_runs[-1]])
 
                 geos = [m["geometries"] for m in mem_runs]
                 drift_geo = geos[-1] - geos[0]

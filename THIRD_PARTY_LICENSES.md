@@ -1,6 +1,6 @@
 # Third-Party Licenses & Asset Provenance
 
-Arch Strike 2.0 (Etapa 3 — `dev/2.0`) keeps all runtime code and 3D assets **100% offline** with zero external CDN dependencies.
+Arch Strike 2.0 (Etapa 4 — `dev/2.0`) keeps all runtime code and 3D assets **100% offline** with zero external CDN dependencies.
 
 ## Libraries & Build Tooling
 
@@ -11,7 +11,7 @@ Arch Strike 2.0 (Etapa 3 — `dev/2.0`) keeps all runtime code and 3D assets **1
 
 ## First-Party 3D Assets (`public/assets/models/**/*.glb`)
 
-All `.glb` models generated for the Vertical Slice, Stage 2, and Stage 3 are **first-party procedural assets authored by the Arch Strike project** via the reproducible generator [`scripts/build_vertical_slice_assets.mjs`](scripts/build_vertical_slice_assets.mjs) and distributed under the repository's **MIT License** (see [`LICENSE`](LICENSE)).
+All `.glb` models generated for the Vertical Slice, Stage 2, Stage 3, and Stage 4 are **first-party procedural assets authored by the Arch Strike project** via the reproducible generator [`scripts/build_vertical_slice_assets.mjs`](scripts/build_vertical_slice_assets.mjs) and distributed under the repository's **MIT License** (see [`LICENSE`](LICENSE)).
 
 - Manifest with exact triangle counts, bone counts, animation clips, sockets, and file sizes: [`assets/ASSETS_MANIFEST.json`](assets/ASSETS_MANIFEST.json).
 - Re-generate all `.glb` files deterministically with:
@@ -28,6 +28,10 @@ Any `.glb` under `public/assets/models/` can be replaced directly with a hand-cr
    - Empty socket `weapon_socket_R` parented to `hand_R`.
    - Animation clips: `idle`, `walk`, `run`, `aim_fire`, `hit`, `death`.
    - Optional material `mat_soldier` (if it has an embedded PBR `map`, the engine preserves it; otherwise it applies the team atlas Blue/Red/FFA).
+1b. **Zombies (`characters/zombie_{walker,runner,brute,explosive,boss}.glb`, combined `≤ 1.5 MB`):**
+   - `SkinnedMesh` LOD nodes named `Zombie_LOD0`, `Zombie_LOD1`, `Zombie_LOD2` (22-bone armature, `≤ 320 KB` each).
+   - Animation clips: `idle`, `walk`, `run`, `attack`, `hit`, `death`.
+   - Optional material `mat_zombie` (uses cached procedural zombie atlas with emissive eyes/pustules/core if no embedded `map` is present).
 2. **First-Person Arms (`weapons/fp_arms.glb`):**
    - `SkinnedMesh` named `FP_Arms_Mesh` (`≤ 2,800 tris`, `≤ 500 KB`), canonical `-Z` bone chains (`upperarm_L -> forearm_L -> hand_L`, `upperarm_R -> forearm_R -> hand_R`).
 3. **Modular Firearms (15 chassis GLBs covering all 44 firearms, each `≤ 600 KB`, `≤ 3,500 tris`):**
