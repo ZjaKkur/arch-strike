@@ -4,7 +4,7 @@
 import {
   ATTACHMENT_SLOTS, getAttachmentsForSlot, getAttachment,
   CAMO_CATALOG, FINISH_CATALOG, RETICLE_CATALOG, CHARM_CATALOG, TRACER_CATALOG,
-  TACTICAL_PALETTE, computeWeaponStats,
+  TACTICAL_PALETTE, computeWeaponStats, getPerksForWeapon, getPerk,
 } from '../weapons/attachmentCatalog.js';
 import { getWeaponDef } from '../weapons/weaponCatalog.js';
 import {
@@ -14,7 +14,7 @@ import {
 import { invalidateWeaponThumbnail } from '../weapons/weaponThumbnailer.js';
 import { escapeHtml } from '../utils/dispose3d.js';
 
-let gsTab = 'attachments'; // attachments | paint | extras
+let gsTab = 'attachments'; // attachments | perks | paint | extras
 let gsSlot = 'optic';
 let gsPaintZone = 'receiver';
 let lastWeaponId = null;
@@ -32,6 +32,7 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
   } else if (isMelee && gsTab === 'attachments') {
     gsTab = 'paint';
   }
+  cfg.perk = getPerk(cfg.perk, def).id;
 
   const stats = computeWeaponStats(def, cfg);
   armoryScene.setWeapon(def, cfg, st.settings.performanceMode);
@@ -75,6 +76,30 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
     tabBody = `
       <div class="slot-selector">${slotButtons}</div>
       ${intNotice}
+      <div class="gs-scroll">${opts}</div>
+    `;
+  } else if (gsTab === 'perks') {
+    const perks = getPerksForWeapon(def);
+    const opts = perks.map((p) => {
+      const active = (cfg.perk || 'none') === p.id;
+      return `
+        <button class="att-opt ${active ? 'active' : ''}" data-perk-id="${p.id}">
+          <div class="att-head">
+            <div class="att-name">${escapeHtml(p.name)}</div>
+            <span class="perk-badge">${escapeHtml(p.badge)}</span>
+          </div>
+          <div class="perk-desc">${escapeHtml(p.desc)}</div>
+          <div class="att-tags">
+            ${(p.pros || []).map((pr) => `<span class="tag-pro">+ ${escapeHtml(pr)}</span>`).join('')}
+            ${(p.cons || []).map((cn) => `<span class="tag-con">− ${escapeHtml(cn)}</span>`).join('')}
+          </div>
+        </button>
+      `;
+    }).join('');
+    tabBody = `
+      <div style="padding:7px 9px;border-radius:6px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.28);font-size:11px;color:var(--muted);">
+        Selecciona 1 habilidad táctica compatible con <strong style="color:var(--text);">${escapeHtml(def.name)}</strong>. Se guarda automáticamente.
+      </div>
       <div class="gs-scroll">${opts}</div>
     `;
   } else if (gsTab === 'paint') {
@@ -163,6 +188,13 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
   ];
 
   const pills = [];
+  if (stats.isAkimbo) pills.push('AKIMBO 2×');
+  if (stats.hasSelectFire) pills.push('SELECTOR [X]');
+  if (stats.perkId === 'sleight_of_hand') pills.push('PRESTIDIGITACIÓN');
+  if (stats.perkId === 'full_ammo') pills.push('MUNICIÓN MÁX');
+  if (stats.perkId === 'kill_reload') pills.push('RECARGA AL MATAR');
+  if (stats.perkId === 'fast_draw') pills.push('DISPARO RÁPIDO');
+  if (stats.perkId === 'light_blade') pills.push('HOJA LIGERA');
   if (stats.isSuppressed) pills.push('SILENCIADA');
   if (stats.isThermal) pills.push('TÉRMICA FLIR');
   if (stats.isIncendiary) pills.push('INCENDIARIA');
@@ -187,9 +219,10 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
         <button class="btn-secondary" id="gs-rename-clear" title="Restaurar nombre oficial" ${dn.hasCustom ? '' : 'disabled'}>↺</button>
       </div>
       <div class="gs-tabs">
-        ${!isMelee ? `<button class="gs-tab ${gsTab === 'attachments' ? 'active' : ''}" data-gs-tab="attachments">Aditamentos</button>` : '<div></div>'}
-        <button class="gs-tab ${gsTab === 'paint' ? 'active' : ''}" data-gs-tab="paint">Pintura / Camo</button>
-        <button class="gs-tab ${gsTab === 'extras' ? 'active' : ''}" data-gs-tab="extras">Extras / BP</button>
+        ${!isMelee ? `<button class="gs-tab ${gsTab === 'attachments' ? 'active' : ''}" data-gs-tab="attachments">Aditamentos</button>` : ''}
+        <button class="gs-tab ${gsTab === 'perks' ? 'active' : ''}" data-gs-tab="perks">Ventajas</button>
+        <button class="gs-tab ${gsTab === 'paint' ? 'active' : ''}" data-gs-tab="paint">Pintura</button>
+        <button class="gs-tab ${gsTab === 'extras' ? 'active' : ''}" data-gs-tab="extras">Extras</button>
       </div>
       ${tabBody}
     </div>
@@ -259,7 +292,7 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
   container.querySelectorAll('[data-gs-tab]').forEach((b) => {
     b.onclick = () => {
       gsTab = b.dataset.gsTab;
-      if (gsTab === 'paint' || gsTab === 'extras') armoryScene.focusSlot('overview', false);
+      if (gsTab === 'paint' || gsTab === 'extras' || gsTab === 'perks') armoryScene.focusSlot('overview', false);
       renderGunsmith(container, armoryScene, def.id, actions);
     };
   });
@@ -274,6 +307,12 @@ export function renderGunsmith(container, armoryScene, weaponId, actions) {
     b.onclick = () => {
       cfg.attachments[gsSlot] = b.dataset.attId;
       commit(gsSlot);
+    };
+  });
+  container.querySelectorAll('[data-perk-id]').forEach((b) => {
+    b.onclick = () => {
+      cfg.perk = b.dataset.perkId;
+      commit('overview');
     };
   });
   container.querySelectorAll('[data-zone]').forEach((b) => {

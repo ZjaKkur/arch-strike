@@ -169,54 +169,49 @@ export function clearBotWeaponCache() {
   sharedBotWeaponCache.clear();
 }
 
+function paintGeoColor(geo, hexColor) {
+  const count = geo.attributes.position.count;
+  const col = new THREE.Color(hexColor);
+  const arr = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    arr[i * 3] = col.r;
+    arr[i * 3 + 1] = col.g;
+    arr[i * 3 + 2] = col.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return geo;
+}
+
 function getSharedRigidAssets(team) {
   const teamKey = team === 'blue' ? 'blue' : team === 'red' ? 'red' : 'ffa';
-  if (!sharedRigidGeoCache.has('body')) {
-    const bodyGeos = [
-      normalizeForMerge(new THREE.BoxGeometry(0.50, 0.66, 0.28), new THREE.Matrix4().makeTranslation(0, 1.12, 0)),
-      normalizeForMerge(new THREE.BoxGeometry(0.18, 0.54, 0.18), new THREE.Matrix4().makeTranslation(-0.34, 1.14, -0.10)),
-      normalizeForMerge(new THREE.BoxGeometry(0.18, 0.54, 0.18), new THREE.Matrix4().makeTranslation(0.34, 1.14, -0.16)),
-      normalizeForMerge(new THREE.BoxGeometry(0.34, 0.34, 0.34), new THREE.Matrix4().makeTranslation(0, 1.66, 0)),
+  if (!sharedRigidGeoCache.has(teamKey)) {
+    const bodyHex = teamKey === 'blue' ? '#1e40af' : teamKey === 'red' ? '#991b1b' : '#475569';
+    const gearHex = '#1f252e';
+    const visorHex = teamKey === 'blue' ? '#22d3ee' : teamKey === 'red' ? '#f97316' : '#facc15';
+    const parts = [
+      paintGeoColor(normalizeForMerge(new THREE.BoxGeometry(0.50, 0.66, 0.28), new THREE.Matrix4().makeTranslation(0, 1.12, 0)), bodyHex),
+      paintGeoColor(normalizeForMerge(new THREE.BoxGeometry(0.18, 0.54, 0.18), new THREE.Matrix4().makeTranslation(-0.34, 1.14, -0.10)), bodyHex),
+      paintGeoColor(normalizeForMerge(new THREE.BoxGeometry(0.18, 0.54, 0.18), new THREE.Matrix4().makeTranslation(0.34, 1.14, -0.16)), bodyHex),
+      paintGeoColor(normalizeForMerge(new THREE.BoxGeometry(0.34, 0.34, 0.34), new THREE.Matrix4().makeTranslation(0, 1.66, 0)), bodyHex),
+      paintGeoColor(normalizeForMerge(new THREE.BoxGeometry(0.22, 0.78, 0.22), new THREE.Matrix4().makeTranslation(-0.13, 0.39, 0)), gearHex),
+      paintGeoColor(normalizeForMerge(new THREE.BoxGeometry(0.22, 0.78, 0.22), new THREE.Matrix4().makeTranslation(0.13, 0.39, 0)), gearHex),
+      paintGeoColor(normalizeForMerge(new THREE.BoxGeometry(0.40, 0.19, 0.40), new THREE.Matrix4().makeTranslation(0, 1.79, 0)), gearHex),
+      paintGeoColor(normalizeForMerge(new THREE.BoxGeometry(0.54, 0.36, 0.32), new THREE.Matrix4().makeTranslation(0, 1.18, 0)), gearHex),
+      paintGeoColor(normalizeForMerge(new THREE.BoxGeometry(0.28, 0.09, 0.04), new THREE.Matrix4().makeTranslation(0, 1.66, -0.18)), visorHex),
     ];
-    const bodyGeo = mergeGeometries(bodyGeos, false);
-    bodyGeos.forEach((g) => g.dispose());
-    bodyGeo.userData.sharedAsset = true;
-    sharedRigidGeoCache.set('body', bodyGeo);
-
-    const gearGeos = [
-      normalizeForMerge(new THREE.BoxGeometry(0.22, 0.78, 0.22), new THREE.Matrix4().makeTranslation(-0.13, 0.39, 0)),
-      normalizeForMerge(new THREE.BoxGeometry(0.22, 0.78, 0.22), new THREE.Matrix4().makeTranslation(0.13, 0.39, 0)),
-      normalizeForMerge(new THREE.BoxGeometry(0.40, 0.19, 0.40), new THREE.Matrix4().makeTranslation(0, 1.79, 0)),
-      normalizeForMerge(new THREE.BoxGeometry(0.54, 0.36, 0.32), new THREE.Matrix4().makeTranslation(0, 1.18, 0)),
-    ];
-    const gearGeo = mergeGeometries(gearGeos, false);
-    gearGeos.forEach((g) => g.dispose());
-    gearGeo.userData.sharedAsset = true;
-    sharedRigidGeoCache.set('gear', gearGeo);
-
-    const visorGeo = new THREE.BoxGeometry(0.28, 0.09, 0.04);
-    visorGeo.translate(0, 1.66, -0.18);
-    visorGeo.userData.sharedAsset = true;
-    sharedRigidGeoCache.set('visor', visorGeo);
+    const soldierGeo = mergeGeometries(parts, false);
+    parts.forEach((g) => g.dispose());
+    soldierGeo.userData.sharedAsset = true;
+    sharedRigidGeoCache.set(teamKey, soldierGeo);
   }
-  if (!sharedRigidMatCache.has(teamKey)) {
-    const bodyMat = new THREE.MeshLambertMaterial({
-      color: teamKey === 'blue' ? '#1e40af' : teamKey === 'red' ? '#991b1b' : '#475569',
-    });
-    bodyMat.userData.sharedAsset = true;
-    const gearMat = new THREE.MeshLambertMaterial({ color: '#1f252e' });
-    gearMat.userData.sharedAsset = true;
-    const visorMat = new THREE.MeshBasicMaterial({
-      color: teamKey === 'blue' ? '#22d3ee' : teamKey === 'red' ? '#f97316' : '#facc15',
-    });
-    visorMat.userData.sharedAsset = true;
-    sharedRigidMatCache.set(teamKey, { bodyMat, gearMat, visorMat });
+  if (!sharedRigidMatCache.has('vertex_lambert')) {
+    const soldierMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    soldierMat.userData.sharedAsset = true;
+    sharedRigidMatCache.set('vertex_lambert', soldierMat);
   }
   return {
-    bodyGeo: sharedRigidGeoCache.get('body'),
-    gearGeo: sharedRigidGeoCache.get('gear'),
-    visorGeo: sharedRigidGeoCache.get('visor'),
-    ...sharedRigidMatCache.get(teamKey),
+    soldierGeo: sharedRigidGeoCache.get(teamKey),
+    soldierMat: sharedRigidMatCache.get('vertex_lambert'),
   };
 }
 
@@ -347,12 +342,9 @@ function makeRigidSoldierRig(opts) {
   const g = new THREE.Group();
   const r = getSharedRigidAssets(team);
 
-  const body = new THREE.Mesh(r.bodyGeo, r.bodyMat);
-  const gear = new THREE.Mesh(r.gearGeo, r.gearMat);
-  const visor = new THREE.Mesh(r.visorGeo, r.visorMat);
-  body.castShadow = castShadows;
-  gear.castShadow = castShadows;
-  g.add(body, gear, visor);
+  const soldierMesh = new THREE.Mesh(r.soldierGeo, r.soldierMat);
+  soldierMesh.castShadow = castShadows;
+  g.add(soldierMesh);
 
   const wAsset = getSharedBotWeaponAsset(weaponId, true);
   const weaponMesh = new THREE.Mesh(wAsset.geo, wAsset.mat);
@@ -375,9 +367,7 @@ function makeRigidSoldierRig(opts) {
 
   const blobShadow = makeBlobShadowMesh(g, shadowMode);
   const thermalMats = [
-    { mesh: body, origMat: r.bodyMat },
-    { mesh: gear, origMat: r.gearMat },
-    { mesh: visor, origMat: r.visorMat },
+    { mesh: soldierMesh, origMat: r.soldierMat },
     { mesh: weaponMesh, origMat: wAsset.mat },
   ];
 
@@ -395,7 +385,7 @@ function makeRigidSoldierRig(opts) {
     muzzleFlash,
     thermalMats,
     blobShadow,
-    shadowMeshes: [body, gear, weaponMesh],
+    shadowMeshes: [soldierMesh, weaponMesh],
     marker,
   };
 }

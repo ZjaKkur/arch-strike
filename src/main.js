@@ -418,6 +418,7 @@ window.__ARCH_STRIKE__ = {
     isHealthy: armoryScene ? armoryScene.isHealthy() : false,
     isContextLost: armoryScene ? armoryScene.isContextLost() : false,
     contextLossCount: armoryScene ? armoryScene.contextLossCount : 0,
+    focus: armoryScene ? armoryScene.getFocusDebug() : null,
     hasModel: Boolean(armoryScene?.currentModel),
     canvasCount: document.querySelectorAll('#gunsmith-canvas-wrap canvas').length,
     glCanvasCount: document.querySelectorAll('#gunsmith-canvas-wrap canvas, #fps-canvas-wrap canvas').length,

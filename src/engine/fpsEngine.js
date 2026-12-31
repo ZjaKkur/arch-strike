@@ -317,6 +317,14 @@ export class FpsEngine {
     this.botResupplyTotal = 0;
     this.botPickupTotal = 0;
     this.vmCarriedFlag = null;
+    this.vmLeftGroup = null;
+    this.vmWeaponLeftMesh = null;
+    this.muzzleFlashLeftMesh = null;
+    this.akimboNextHand = 'right';
+    this.akimboKickL = 0;
+    this.akimboKickR = 0;
+    this.muzzleFlashLeftTimer = 0;
+    this.burstCooldown = 0;
 
     this.bindInputs();
     this.resize();
@@ -449,12 +457,14 @@ export class FpsEngine {
       : (WEAPON_BY_ID[weaponId] || WEAPON_BY_ID.m4a1);
     const config = getWeaponConfig(def.id);
     const stats = computeWeaponStats(def, config);
+    const fireMode = stats.defaultFireMode || (stats.semi ? 'semi' : stats.burst > 0 ? 'burst' : 'auto');
     return {
       slot,
       id: def.id,
       def,
       config,
       stats,
+      fireMode,
       mag: stats.magSize,
       reserve: stats.reserve,
       pap: false,
@@ -641,8 +651,9 @@ export class FpsEngine {
     }
     const g = new THREE.Group();
     g.userData = { team };
-    g.position.set(-0.46, -0.44, -0.68);
-    g.rotation.set(0.10, 0.22, 0.14);
+    g.scale.setScalar(0.72);
+    g.position.set(-0.56, -0.52, -0.72);
+    g.rotation.set(0.08, 0.16, 0.18);
 
     const poleMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.28, metalness: 0.85 });
     const gripMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.82, metalness: 0.18 });
@@ -710,6 +721,27 @@ export class FpsEngine {
     if (this.wheelOpen) this.closeWeaponWheel(false);
   }
 
+  cycleFireMode() {
+    if (!this.player?.alive || this.paused) return false;
+    const w = this.getActiveWeapon();
+    if (!w || w.slot === 'melee') return false;
+    if (!w.stats?.hasSelectFire || !Array.isArray(w.stats.availableFireModes) || w.stats.availableFireModes.length < 2) {
+      this.notify('Esta arma no tiene Selector de Fuego equipado');
+      audio.playEmpty();
+      return false;
+    }
+    const modes = w.stats.availableFireModes;
+    const idx = Math.max(0, modes.indexOf(w.fireMode));
+    w.fireMode = modes[(idx + 1) % modes.length];
+    this.burstRemaining = 0;
+    this.burstCooldown = 0;
+    const labelMap = { auto: 'AUTOMÁTICO', burst: 'RÁFAGA ×3', semi: 'SEMIAUTOMÁTICO' };
+    if (typeof audio.playFireSelector === 'function') audio.playFireSelector();
+    else audio.playUiClick();
+    this.notify(`MODO DE FUEGO: ${labelMap[w.fireMode] || w.fireMode.toUpperCase()}`);
+    return true;
+  }
+
   equipSlot(idx, silent = false) {
     if (idx < 0 || idx >= this.slots.length) return;
     if (idx !== this.activeSlotIdx && this.slots[this.activeSlotIdx]) {
@@ -720,7 +752,7 @@ export class FpsEngine {
     this.activeSlotIdx = idx;
     this.reloading = false;
     this.inspectTimer = 0;
-    this.drawDuration = nextProf.drawDuration;
+    this.drawDuration = nextProf.drawDuration * (nextEntry.stats?.drawMult || 1.0);
     this.drawTimer = this.drawDuration;
     this.pumpCycleTimer = 0;
     this.boltCycleTimer = 0;
@@ -730,26 +762,41 @@ export class FpsEngine {
     this.isAds = false;
     this.adsBlend = 0;
     this.burstRemaining = 0;
+    this.burstCooldown = 0;
+    this.akimboNextHand = 'right';
+    this.akimboKickL = 0;
+    this.akimboKickR = 0;
+    this.muzzleFlashLeftTimer = 0;
     this.charmPendulum.reset();
 
     if (this.vmGroup) {
       this.vmScene.remove(this.vmGroup);
       disposeObject3D(this.vmGroup);
       this.vmGroup = null;
+      this.vmWeaponMesh = null;
+      this.muzzleFlashMesh = null;
+    }
+    if (this.vmLeftGroup) {
+      this.vmScene.remove(this.vmLeftGroup);
+      disposeObject3D(this.vmLeftGroup);
+      this.vmLeftGroup = null;
+      this.vmWeaponLeftMesh = null;
+      this.muzzleFlashLeftMesh = null;
     }
     const entry = this.slots[idx];
     const cfg = entry.pap
       ? { ...entry.config, camo: 'dark_matter', finish: 'neon' }
       : entry.config;
     const s = this.state.settings;
-
-    this.vmGroup = new THREE.Group();
-    this.vmWeaponMesh = buildWeaponModel(entry.def, cfg, {
+    const buildOpts = {
       performanceMode: s.performanceMode,
       showLaserBeam: true,
       textureQuality: s.textureQuality || 512,
       anisotropy: Math.min(s.anisotropy || 1, this.hw.maxAnisotropy || 1),
-    });
+    };
+
+    this.vmGroup = new THREE.Group();
+    this.vmWeaponMesh = buildWeaponModel(entry.def, cfg, buildOpts);
     this.vmGroup.add(this.vmWeaponMesh);
 
     const mp = this.vmWeaponMesh.userData.muzzlePoint || new THREE.Vector3(0, 0, -0.5);
@@ -767,6 +814,28 @@ export class FpsEngine {
     this.muzzleFlashMesh.position.copy(mp);
     this.muzzleFlashMesh.visible = false;
     this.vmWeaponMesh.add(this.muzzleFlashMesh);
+
+    if (entry.stats?.isAkimbo && entry.slot !== 'melee') {
+      this.vmLeftGroup = new THREE.Group();
+      this.vmWeaponLeftMesh = buildWeaponModel(entry.def, cfg, buildOpts);
+      this.vmLeftGroup.add(this.vmWeaponLeftMesh);
+      const mpL = this.vmWeaponLeftMesh.userData.muzzlePoint || mp;
+      this.muzzleFlashLeftMesh = new THREE.Mesh(
+        createMuzzleFlashGeometry(),
+        new THREE.MeshBasicMaterial({
+          color: '#fde68a',
+          transparent: true,
+          opacity: 0.56,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      this.muzzleFlashLeftMesh.position.copy(mpL);
+      this.muzzleFlashLeftMesh.visible = false;
+      this.vmWeaponLeftMesh.add(this.muzzleFlashLeftMesh);
+      this.vmScene.add(this.vmLeftGroup);
+    }
 
     this.syncFlashlightIntensity();
 
@@ -894,6 +963,13 @@ export class FpsEngine {
       this.vmGroup = null;
       this.vmWeaponMesh = null;
       this.muzzleFlashMesh = null;
+    }
+    if (this.vmLeftGroup) {
+      this.vmScene.remove(this.vmLeftGroup);
+      disposeObject3D(this.vmLeftGroup);
+      this.vmLeftGroup = null;
+      this.vmWeaponLeftMesh = null;
+      this.muzzleFlashLeftMesh = null;
     }
     if (this.vmArms) {
       this.vmScene.remove(this.vmArms.group);
@@ -1226,14 +1302,17 @@ export class FpsEngine {
     return false;
   }
 
-  computeMuzzleWorldPosition(_dir) {
+  computeMuzzleWorldPosition(_dir, hand = 'right') {
     const camFov = Math.max(20, this.camera.fov || 86);
     const vmFov = Math.max(20, this.vmCamera.fov || 62);
     const fovRatio = Math.tan(THREE.MathUtils.degToRad(camFov * 0.5)) / Math.tan(THREE.MathUtils.degToRad(vmFov * 0.5));
-    const mp = (this.vmWeaponMesh?.userData?.muzzlePoint || new THREE.Vector3(0, 0.02, -0.5)).clone();
-    if (this.vmGroup && this.vmWeaponMesh) {
-      this.vmGroup.updateMatrixWorld(true);
-      this.vmWeaponMesh.localToWorld(mp);
+    const useLeft = hand === 'left' && this.vmLeftGroup && this.vmWeaponLeftMesh;
+    const grp = useLeft ? this.vmLeftGroup : this.vmGroup;
+    const mesh = useLeft ? this.vmWeaponLeftMesh : this.vmWeaponMesh;
+    const mp = (mesh?.userData?.muzzlePoint || new THREE.Vector3(0, 0.02, -0.5)).clone();
+    if (grp && mesh) {
+      grp.updateMatrixWorld(true);
+      mesh.localToWorld(mp);
     }
     const cz = Math.min(-0.28, mp.z);
     const camOffset = new THREE.Vector3(mp.x * fovRatio, mp.y * fovRatio, cz);
@@ -1320,8 +1399,9 @@ export class FpsEngine {
     audio.playReload();
   }
 
-  tryFire() {
+  tryFire(isBurstFollowup = false) {
     if (!this.player.alive || this.paused || this.wheelOpen || this.reloading || this.fireCooldown > 0) return;
+    if (!isBurstFollowup && this.burstCooldown > 0) return;
     const w = this.getActiveWeapon();
     if (!w) return;
     this.inspectTimer = 0;
@@ -1349,13 +1429,39 @@ export class FpsEngine {
       return;
     }
 
-    this.sprintFireSuppressTimer = 0.24;
+    const effMode = w.fireMode || (w.stats.semi ? 'semi' : w.stats.burst > 0 ? 'burst' : 'auto');
+    const isAkimbo = Boolean(w.stats?.isAkimbo && this.vmLeftGroup && this.vmWeaponLeftMesh);
+    const firingHand = isAkimbo ? this.akimboNextHand : 'right';
+    if (isAkimbo) {
+      this.akimboNextHand = firingHand === 'right' ? 'left' : 'right';
+    }
+
+    const stfMult = w.stats?.sprintToFireMult || 1.0;
+    this.sprintFireSuppressTimer = 0.24 * stfMult;
     this.sprintPoseBlend = Math.min(this.sprintPoseBlend, 0.08);
     w.mag -= 1;
-    this.fireCooldown = 60 / w.stats.fireRate;
-    if (w.stats.burst && this.burstRemaining <= 0) {
-      this.burstRemaining = w.stats.burst - 1;
+
+    let effRpm = w.stats.fireRate;
+    let modeRecoilMult = 1.0;
+    let modeSpreadMult = 1.0;
+    if (effMode === 'semi') {
+      modeRecoilMult = 0.78;
+      modeSpreadMult = 0.82;
+    } else if (effMode === 'burst') {
+      effRpm = Math.max(w.stats.fireRate * 1.12, 520);
+      modeRecoilMult = 0.90;
+      modeSpreadMult = 0.92;
+      if (!isBurstFollowup) {
+        this.burstRemaining = Math.max(1, (w.stats.burst || 3) - 1);
+      } else if (this.burstRemaining === 0) {
+        this.burstCooldown = 0.16;
+      }
+    } else if (effMode === 'auto' && w.stats.semi) {
+      effRpm = Math.max(w.stats.fireRate, 430);
+      modeRecoilMult = 1.18;
+      modeSpreadMult = 1.12;
     }
+    this.fireCooldown = 60 / effRpm;
     const prof = getWeaponMotionProfile(w.def);
     const shape = w.def.blueprint?.shape || '';
     const isPistol = prof.id === 'pistol' || prof.id === 'revolver';
@@ -1369,11 +1475,15 @@ export class FpsEngine {
 
     const bipodMult = w.stats.hasBipod && this.player.crouching ? 0.55 : 1.0;
     const adsRecoilMult = this.isAds ? 0.65 : 1.0;
-    this.recoilPitch = Math.min(0.38, this.recoilPitch + (w.stats.recoil * 0.00048) * adsRecoilMult * bipodMult);
-    this.recoilKickZ = Math.min(0.125, this.recoilKickZ + prof.recoilKickZ * bipodMult);
+    this.recoilPitch = Math.min(0.38, this.recoilPitch + (w.stats.recoil * 0.00048) * adsRecoilMult * bipodMult * modeRecoilMult);
+    this.recoilKickZ = Math.min(0.125, this.recoilKickZ + prof.recoilKickZ * bipodMult * modeRecoilMult);
+    if (isAkimbo) {
+      if (firingHand === 'left') this.akimboKickL = Math.min(0.14, this.akimboKickL + 0.085);
+      else this.akimboKickR = Math.min(0.14, this.akimboKickR + 0.085);
+    }
 
     // 3-axis spring recoil impulse differentiated by weapon category motion profile
-    const recScale = Math.max(0.55, Math.min(1.6, (w.stats.recoil || 35) / 40)) * bipodMult * (this.isAds ? 0.6 : 1.0);
+    const recScale = Math.max(0.55, Math.min(1.6, (w.stats.recoil || 35) / 40)) * bipodMult * modeRecoilMult * (this.isAds ? 0.6 : 1.0);
     const [impX, impY, impZ] = prof.recoilImpulse;
     this.recoilSpring.impulse(
       (Math.random() - 0.5) * impX * recScale,
@@ -1383,12 +1493,17 @@ export class FpsEngine {
     this.recoilRotSpring.impulse(prof.recoilRot * recScale);
     this.charmPendulum.impulse((Math.random() - 0.5) * 4.5, 4.2);
 
-    if (!w.stats.isSuppressed) this.muzzleFlashTimer = 0.045;
+    if (!w.stats.isSuppressed) {
+      if (firingHand === 'left') this.muzzleFlashLeftTimer = 0.045;
+      else this.muzzleFlashTimer = 0.045;
+    }
     audio.playShot(w.def.category, w.stats.isSuppressed, false);
 
-    // Compute accurate world muzzle & camera-relative offset from weapon muzzle_point
-    const { muzzleWorld, camOffset } = this.computeMuzzleWorldPosition(dir);
+    // Compute accurate world muzzle & camera-relative offset from active weapon hand muzzle_point
+    const { muzzleWorld, camOffset } = this.computeMuzzleWorldPosition(dir, firingHand);
     this.lastShotDebug = {
+      hand: firingHand,
+      fireMode: effMode,
       camOffset: { x: +camOffset.x.toFixed(4), y: +camOffset.y.toFixed(4), z: +camOffset.z.toFixed(4) },
       muzzleWorld: { x: +muzzleWorld.x.toFixed(3), y: +muzzleWorld.y.toFixed(3), z: +muzzleWorld.z.toFixed(3) },
       cameraPos: { x: +this.camera.position.x.toFixed(3), y: +this.camera.position.y.toFixed(3), z: +this.camera.position.z.toFixed(3) },
@@ -1396,33 +1511,40 @@ export class FpsEngine {
       adsBlend: +this.adsBlend.toFixed(3),
     };
 
-    if (this.fxPool && this.vmWeaponMesh && this.vmGroup) {
+    const activeGrp = firingHand === 'left' && this.vmLeftGroup ? this.vmLeftGroup : this.vmGroup;
+    const activeWMesh = firingHand === 'left' && this.vmWeaponLeftMesh ? this.vmWeaponLeftMesh : this.vmWeaponMesh;
+    if (this.fxPool && activeWMesh && activeGrp) {
       const sc = this.vmScratch;
       sc.wRight.set(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
       sc.wUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
       sc.wFwd.copy(dir);
-      const ep = this.vmWeaponMesh.userData.ejectionPort;
+      const ep = activeWMesh.userData.ejectionPort;
       if (ep && shape !== 'revolver' && shape !== 'double_barrel') {
-        sc.wPos.copy(this.vmGroup.position).add(ep);
+        const epX = firingHand === 'left' ? -Math.abs(ep.x) : ep.x;
+        sc.wPos.set(activeGrp.position.x + epX, activeGrp.position.y + ep.y, activeGrp.position.z + ep.z);
         sc.tmpV.copy(this.camera.position)
           .addScaledVector(sc.wRight, sc.wPos.x)
           .addScaledVector(sc.wUp, sc.wPos.y)
           .addScaledVector(sc.wFwd, -sc.wPos.z);
-        this.fxPool.spawnShellCasing(sc.tmpV, sc.wRight, sc.wUp, sc.wFwd, isPistol, this.adsBlend);
+        const ejectRight = firingHand === 'left' ? sc.wRight.clone().negate() : sc.wRight;
+        this.fxPool.spawnShellCasing(sc.tmpV, ejectRight, sc.wUp, sc.wFwd, isPistol, this.adsBlend);
       }
     }
 
     const displayWeaponName = getWeaponDisplayInfo(w.def, w.config).inline;
+    const shotStats = modeSpreadMult === 1.0
+      ? w.stats
+      : { ...w.stats, accuracy: Math.max(10, Math.min(100, 100 - (100 - w.stats.accuracy) * modeSpreadMult)) };
     this.combat.fireWeapon({
       origin: this.camera.position,
       direction: dir,
-      stats: w.stats,
+      stats: shotStats,
       weaponDef: w.def,
       muzzleWorld,
       muzzleCamOffset: camOffset,
       bots: this.bots,
       player: this.player,
-      isAds: this.isAds,
+      isAds: isAkimbo ? false : this.isAds,
       moving: this.player.speed > 2.5,
       crouching: this.player.crouching,
       onHitBot: (bot, dmg, head, wName) => this.handleHitBot(bot, dmg, head, wName || displayWeaponName, true),
@@ -1500,6 +1622,7 @@ export class FpsEngine {
       else if (e.code === 'KeyL') this.throwGadget('tactical');
       else if (e.code === 'KeyF') this.toggleFlashlight();
       else if (e.code === 'KeyQ') this.quickSwitchLastWeapon();
+      else if (e.code === 'KeyX') this.cycleFireMode();
       else if (e.code === 'KeyE') this.tryInteract();
       else if (e.code === 'Digit5') this.activateStreak('uav');
       else if (e.code === 'Digit6') this.activateStreak('mortar_drone');
@@ -1533,6 +1656,11 @@ export class FpsEngine {
         this.firing = true;
         this.tryFire();
       } else if (e.button === 2) {
+        const activeW = this.getActiveWeapon();
+        if (activeW?.stats?.isAkimbo || activeW?.stats?.canAds === false) {
+          this.isAds = false;
+          return;
+        }
         this.inspectTimer = 0;
         if (this.state.settings.toggleAds) this.isAds = !this.isAds;
         else this.isAds = true;
@@ -1818,17 +1946,22 @@ export class FpsEngine {
     this.drawTimer = Math.max(0, this.drawTimer - dt);
     this.sprintFireSuppressTimer = Math.max(0, this.sprintFireSuppressTimer - dt);
     this.emergencySupplyCooldown = Math.max(0, this.emergencySupplyCooldown - dt);
+    this.muzzleFlashLeftTimer = Math.max(0, this.muzzleFlashLeftTimer - dt);
+    this.burstCooldown = Math.max(0, this.burstCooldown - dt);
+    this.akimboKickL *= Math.pow(0.012, dt);
+    this.akimboKickR *= Math.pow(0.012, dt);
     if (this.firing || this.isAds || this.reloading) {
       this.inspectTimer = 0;
     } else if (this.inspectTimer > 0) {
       this.inspectTimer = Math.max(0, this.inspectTimer - dt);
     }
 
-    // Burst or auto fire
+    // Burst or auto fire using dynamic weapon fireMode
+    const activeFireMode = w?.fireMode || (w?.stats?.semi ? 'semi' : w?.stats?.burst > 0 ? 'burst' : 'auto');
     if (this.burstRemaining > 0 && this.fireCooldown <= 0 && !this.reloading) {
       this.burstRemaining -= 1;
-      this.tryFire();
-    } else if (this.firing && w && !w.stats.semi && w.slot !== 'melee') {
+      this.tryFire(true);
+    } else if (this.firing && w && w.slot !== 'melee' && this.burstCooldown <= 0 && activeFireMode === 'auto') {
       this.tryFire();
     }
 
@@ -1848,7 +1981,10 @@ export class FpsEngine {
       this.player.spawnAt(sp[0], sp[1] || 0, sp[2], 0, 0);
       this.syncFlashlightIntensity();
       for (const sl of this.slots) {
-        if (sl.slot !== 'melee') sl.mag = sl.stats.magSize;
+        if (sl.slot !== 'melee') {
+          sl.mag = sl.stats.magSize;
+          if (sl.stats.hasFullAmmo) sl.reserve = sl.stats.reserve;
+        }
       }
       this.lethalState.count = this.lethalState.def.count || 2;
       this.tacticalState.count = this.tacticalState.def.count || 2;
@@ -1857,9 +1993,11 @@ export class FpsEngine {
     // Recoil recovery & FOV ADS lerp + live viewDistance/LOD sync
     this.recoilPitch *= Math.pow(0.06, dt);
     this.recoilKickZ *= Math.pow(0.02, dt);
-    const adsTarget = this.isAds && !this.reloading && w?.slot !== 'melee' ? 1 : 0;
+    const canAdsActive = Boolean(w && w.slot !== 'melee' && !w.stats?.isAkimbo && w.stats?.canAds !== false);
+    if (!canAdsActive && this.isAds) this.isAds = false;
+    const adsTarget = this.isAds && !this.reloading && canAdsActive ? 1 : 0;
     const adsSpeed = 1 / Math.max(0.08, w?.stats?.adsTime || 0.2);
-    this.adsBlend += (adsTarget - this.adsBlend) * Math.min(1, dt * adsSpeed * 2.2);
+    this.adsBlend = canAdsActive ? this.adsBlend + (adsTarget - this.adsBlend) * Math.min(1, dt * adsSpeed * 2.2) : 0;
 
     const baseFov = (s.fov || 86) + (this.player.sliding ? 8 : this.player.speed > 10 ? 4 : 0);
     const targetFov = baseFov + ((w?.stats?.zoomFov || 56) - baseFov) * this.adsBlend;
@@ -2058,9 +2196,10 @@ export class FpsEngine {
     const isScoped = w?.stats?.opticType === 'scope' || w?.stats?.opticType === 'thermal';
     const isHiddenForScope = Boolean(isScoped && this.adsBlend > 0.78);
     this.vmWeaponMesh.visible = !isHiddenForScope;
+    if (this.vmWeaponLeftMesh) this.vmWeaponLeftMesh.visible = !isHiddenForScope;
     if (this.vmArms) this.vmArms.group.visible = !isHiddenForScope;
 
-    // First-person carried CTF flag on left side (no gray world flag artifact!)
+    // First-person carried CTF flag on left side (compact scale, shifted left/down)
     const carryingRed = Boolean(
       this.mode?.modeId === 'ctf'
       && this.mode.flags?.red?.carrier === 'player'
@@ -2070,9 +2209,9 @@ export class FpsEngine {
       const flObj = this.ensureVmCarriedFlag('red');
       flObj.visible = !isHiddenForScope;
       flObj.position.set(
-        -0.46 + Math.cos(this.bobTime * 0.5) * 0.012,
-        -0.44 + Math.abs(Math.sin(this.bobTime)) * 0.018,
-        -0.68
+        -0.56 + Math.cos(this.bobTime * 0.5) * 0.010,
+        -0.52 + Math.abs(Math.sin(this.bobTime)) * 0.014,
+        -0.72
       );
       if (flObj.userData?.clothMat?.uniforms?.uTime) {
         flObj.userData.clothMat.uniforms.uTime.value = this.mode.animTime || 0;
@@ -2365,16 +2504,38 @@ export class FpsEngine {
     const swingRot = this.meleeSwingTimer > 0 ? Math.sin(this.meleeSwingTimer * 18) * 1.15 : 0;
     const landDip = -this.player.landingImpact * prof.landDip * damp;
 
-    const px = hipX + (adsX - hipX) * this.adsBlend + bobX + this.swayPos.x + this.recoilSpring.x + spX + relX + insX;
+    const isAkimbo = Boolean(w?.stats?.isAkimbo && this.vmLeftGroup && this.vmWeaponLeftMesh);
+    const px = isAkimbo
+      ? (0.21 + bobX + this.swayPos.x + this.recoilSpring.x * 0.5 + spX + relX + insX)
+      : (hipX + (adsX - hipX) * this.adsBlend + bobX + this.swayPos.x + this.recoilSpring.x + spX + relX + insX);
     const py = hipY + (adsY - hipY) * this.adsBlend + bobY + idleBreathY + this.swayPos.y + this.recoilSpring.y + spY + relY + insY + drawDropY + landDip;
-    const pz = hipZ + (adsZ - hipZ) * this.adsBlend + this.recoilKickZ + this.recoilSpring.z * 0.08 + spZ + relZ + insZ;
+    const pz = hipZ + (adsZ - hipZ) * this.adsBlend + (isAkimbo ? this.akimboKickR : this.recoilKickZ) + this.recoilSpring.z * 0.08 + spZ + relZ + insZ;
 
     this.vmGroup.position.set(px, py, pz);
     this.vmGroup.rotation.set(
-      this.recoilPitch * 0.45 + this.recoilRotSpring.value * 0.12 + this.swayRot.x + spRx + relRx + insRx + drawRotX - swingRot * 0.6,
-      this.swayRot.y + spRy + relRy + insRy + swingRot * 0.85,
+      (isAkimbo ? this.akimboKickR * 2.1 : this.recoilPitch * 0.45) + this.recoilRotSpring.value * 0.12 + this.swayRot.x + spRx + relRx + insRx + drawRotX - swingRot * 0.6,
+      this.swayRot.y + spRy + relRy + insRy + swingRot * 0.85 + (isAkimbo ? 0.04 : 0),
       this.swayRot.z + spRz + relRz + insRz + (this.player.sliding ? 0.18 : 0) - this.player.strafeAmount * 0.03 * damp
     );
+
+    if (isAkimbo) {
+      const lx = -0.21 - bobX * 0.85 + this.swayPos.x - this.recoilSpring.x * 0.35 - spX - relX * 0.7 - insX * 0.7;
+      const ly = hipY - bobY * 0.75 + idleBreathY * 0.8 + this.swayPos.y + this.recoilSpring.y * 0.5 + spY + relY + insY * 0.8 + drawDropY + landDip;
+      const lz = hipZ + this.akimboKickL + this.recoilSpring.z * 0.06 + spZ + relZ + insZ;
+      this.vmLeftGroup.position.set(lx, ly, lz);
+      this.vmLeftGroup.rotation.set(
+        this.akimboKickL * 2.1 + this.swayRot.x + spRx + relRx + insRx + drawRotX,
+        this.swayRot.y - spRy - relRy - insRy - 0.04,
+        this.swayRot.z - spRz - relRz - insRz + (this.player.sliding ? -0.18 : 0) - this.player.strafeAmount * 0.03 * damp
+      );
+      if (this.muzzleFlashLeftMesh) {
+        this.muzzleFlashLeftMesh.visible = this.muzzleFlashLeftTimer > 0 && !isHiddenForScope;
+        if (this.muzzleFlashLeftMesh.visible) {
+          this.muzzleFlashLeftMesh.scale.setScalar(0.85 + Math.random() * 0.3);
+        }
+        this.muzzleFlashLeftMesh.rotation.z -= dt * 40;
+      }
+    }
 
     if (this.muzzleFlashMesh) {
       this.muzzleFlashMesh.visible = this.muzzleFlashTimer > 0 && !isHiddenForScope;
@@ -2398,6 +2559,7 @@ export class FpsEngine {
     // 4) First-person arms 2-bone analytical IK following weapon grip sockets / reload parts
     if (this.vmArms && !isHiddenForScope) {
       this.vmGroup.updateMatrixWorld(true);
+      if (isAkimbo) this.vmLeftGroup.updateMatrixWorld(true);
       this.vmArms.group.updateMatrixWorld(true);
 
       const gripR = this.vmWeaponMesh.userData.gripRight || sc.tmpV.set(0, -0.06, 0.09);
@@ -2407,7 +2569,12 @@ export class FpsEngine {
       sc.targetR.copy(gripR);
       this.vmWeaponMesh.localToWorld(sc.targetR);
 
-      if (isOneHandedMelee) {
+      if (isAkimbo) {
+        const gripLeftGun = this.vmWeaponLeftMesh.userData.gripRight || gripR;
+        sc.targetL.copy(gripLeftGun);
+        sc.targetL.x = -Math.abs(sc.targetL.x);
+        this.vmWeaponLeftMesh.localToWorld(sc.targetL);
+      } else if (isOneHandedMelee) {
         // Keep off-hand anchored off-axis in vmScene space so it never floats across camera during knife swings
         const cb = this.meleeSwingTimer > 0 ? Math.sin(this.meleeSwingTimer * 18) * 0.06 : 0;
         sc.targetL.set(-0.36 - cb * 0.4, -0.46 - Math.abs(cb) * 0.3, -0.20 - cb);
@@ -2464,8 +2631,13 @@ export class FpsEngine {
       sc.handOffsetQ.setFromEuler(sc.tmpE);
       sc.handQuatR.copy(sc.handBaseQ).multiply(sc.handOffsetQ);
 
-      // Left hand: tucked low wrap for pistols, side-wrap for vertical grip, steady off-axis for 1H melee
-      if (isOneHandedMelee) {
+      // Left hand: mirrored pistol/SMG grip in Akimbo, tucked low wrap for pistols, side-wrap for vertical grip, steady off-axis for 1H melee
+      if (isAkimbo) {
+        this.vmLeftGroup.getWorldQuaternion(sc.handBaseQ);
+        sc.tmpE.set(0.22, 0, 1.48, 'XYZ');
+        sc.handOffsetQ.setFromEuler(sc.tmpE);
+        sc.handQuatL.copy(sc.handBaseQ).multiply(sc.handOffsetQ);
+      } else if (isOneHandedMelee) {
         sc.tmpE.set(0.25, 0.35, 1.2, 'XYZ');
         sc.handQuatL.setFromEuler(sc.tmpE);
       } else {
@@ -2704,6 +2876,11 @@ export class FpsEngine {
       reloading: this.reloading,
       pap: Boolean(w?.pap),
       flashlightOn: Boolean(this.flashlightOn),
+      fireMode: w?.slot === 'melee' ? '' : ({ auto: 'AUTO', burst: 'RÁFAGA', semi: 'SEMI' }[w?.fireMode] || 'AUTO'),
+      hasSelectFire: Boolean(w?.stats?.hasSelectFire),
+      perkId: w?.stats?.perkId || 'none',
+      perkName: w?.stats?.perkName || '',
+      isAkimbo: Boolean(w?.stats?.isAkimbo),
       lethal: { name: this.lethalState.def.name, count: this.lethalState.count },
       tactical: { name: this.tacticalState.def.name, count: this.tacticalState.count },
       streak: this.mode.streak,
@@ -2854,6 +3031,13 @@ export class FpsEngine {
       chassisAssetId: this.vmWeaponMesh?.userData?.chassisAssetId || null,
       attachmentAssetIds: this.vmWeaponMesh?.userData?.attachmentAssetIds || [],
       weaponDisplayName: activeDisplay.inline,
+      activePerk: w?.stats?.perkId || 'none',
+      isAkimbo: Boolean(w?.stats?.isAkimbo),
+      hasLeftVmWeapon: Boolean(this.vmLeftGroup && this.vmWeaponLeftMesh),
+      fireMode: w?.fireMode || 'auto',
+      availableFireModes: Array.isArray(w?.stats?.availableFireModes) ? [...w.stats.availableFireModes] : [],
+      fireZonesCount: this.combat?.fireZones?.length || 0,
+      fireZonesLayered: Boolean(this.combat?.fireZones?.length > 0 && this.combat.fireZones.every((f) => f.mesh?.userData?.isLayeredMolotov)),
       motionProfile: prof.id,
       isModularGlb: Boolean(this.vmWeaponMesh?.userData?.isModularGlb),
       hasFpArms: Boolean(this.vmArms),
@@ -2863,6 +3047,7 @@ export class FpsEngine {
       adsAlignErr,
       reloading: this.reloading,
       reloadTimer: +this.reloadTimer.toFixed(4),
+      reloadDuration: +this.reloadDuration.toFixed(4),
       drawTimer: +this.drawTimer.toFixed(4),
       pumpCycleTimer: +this.pumpCycleTimer.toFixed(4),
       boltCycleTimer: +this.boltCycleTimer.toFixed(4),
@@ -2878,6 +3063,12 @@ export class FpsEngine {
         playerCarrying: this.mode.flags.red.carrier === 'player',
         worldRedFlagVisible: Boolean(this.mode.flags.red.mesh?.visible),
         vmFlagVisible: Boolean(this.vmCarriedFlag?.visible),
+        vmFlagScale: this.vmCarriedFlag ? +this.vmCarriedFlag.scale.x.toFixed(3) : null,
+        vmFlagPos: this.vmCarriedFlag ? {
+          x: +this.vmCarriedFlag.position.x.toFixed(3),
+          y: +this.vmCarriedFlag.position.y.toFixed(3),
+          z: +this.vmCarriedFlag.position.z.toFixed(3),
+        } : null,
       } : null,
       droppedWeaponsCount: this.droppedWeapons.length,
       supplyStationsCount: this.mode?.supplyStations?.length || 0,

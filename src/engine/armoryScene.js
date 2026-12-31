@@ -1,20 +1,21 @@
 // Escena 3D interactiva para Armería y Taller Gunsmith (órbita por arrastre, zoom y foco por ranura)
 import * as THREE from 'three';
 import { buildWeaponModel } from '../weapons/weaponBuilder.js';
+import { getPerk } from '../weapons/attachmentCatalog.js';
 import { buildEnvironmentTexture } from './lightingRig.js';
 import { probeHardware } from './hardwareProbe.js';
 import { getState } from '../state/gameState.js';
 import { disposeObject3D } from '../utils/dispose3d.js';
 
 const SLOT_FOCUS = {
-  overview: { dist: 1.98, target: new THREE.Vector3(0, 0.01, 0), yaw: 1.08, pitch: 0.14 },
-  optic: { dist: 0.72, target: new THREE.Vector3(0, 0.09, 0.02), yaw: 1.25, pitch: 0.12 },
-  muzzle: { dist: 0.72, target: new THREE.Vector3(0, 0.02, -0.58), yaw: 1.0, pitch: 0.08 },
-  barrel: { dist: 0.92, target: new THREE.Vector3(0, 0.01, -0.34), yaw: 1.2, pitch: 0.1 },
-  underbarrel: { dist: 0.78, target: new THREE.Vector3(0, -0.07, -0.25), yaw: 1.35, pitch: -0.08 },
-  laser: { dist: 0.75, target: new THREE.Vector3(0.06, 0.01, -0.28), yaw: 0.85, pitch: 0.12 },
-  magazine: { dist: 0.78, target: new THREE.Vector3(0, -0.1, -0.06), yaw: 1.32, pitch: -0.04 },
-  stock: { dist: 1.32, target: new THREE.Vector3(0, -0.01, 0.24), yaw: 1.2, pitch: 0.12 },
+  overview: { dist: 1.98, target: new THREE.Vector3(0, 0.01, 0), yaw: 1.08, pitch: 0.14, spanFactor: 2.15, minDist: 1.92 },
+  optic: { dist: 0.78, target: new THREE.Vector3(0, 0.06, 0.0), yaw: 1.25, pitch: 0.12, spanFactor: 1.08, minDist: 0.70 },
+  muzzle: { dist: 0.84, target: new THREE.Vector3(0, 0.01, -0.22), yaw: 1.0, pitch: 0.08, spanFactor: 1.18, minDist: 0.74 },
+  barrel: { dist: 0.96, target: new THREE.Vector3(0, 0.01, -0.14), yaw: 1.2, pitch: 0.1, spanFactor: 1.28, minDist: 0.84 },
+  underbarrel: { dist: 0.84, target: new THREE.Vector3(0, -0.05, -0.12), yaw: 1.35, pitch: -0.06, spanFactor: 1.18, minDist: 0.74 },
+  laser: { dist: 0.84, target: new THREE.Vector3(0.04, 0.01, -0.12), yaw: 0.85, pitch: 0.12, spanFactor: 1.18, minDist: 0.74 },
+  magazine: { dist: 0.86, target: new THREE.Vector3(0, -0.07, -0.04), yaw: 1.32, pitch: -0.04, spanFactor: 1.22, minDist: 0.74 },
+  stock: { dist: 1.22, target: new THREE.Vector3(0, -0.01, 0.16), yaw: 1.2, pitch: 0.12, spanFactor: 1.48, minDist: 0.92 },
 };
 
 function createContactShadowTexture() {
@@ -297,31 +298,62 @@ export class ArmoryScene {
       disposeObject3D(this.currentModel);
       this.currentModel = null;
     }
+    this.dynamicSlotFocus = {};
+    this.centeredBox = null;
+    this.isAkimboPreview = false;
     if (!weaponDef) return;
     const s = getState()?.settings || {};
     const useShadows = s.shadows === 'medium' || s.shadows === 'high';
-    this.currentModel = buildWeaponModel(weaponDef, customConfig, {
+    const isAkimbo = getPerk(customConfig?.perk, weaponDef).id === 'akimbo';
+    this.isAkimboPreview = isAkimbo;
+
+    const buildOpts = {
       performanceMode,
       showLaserBeam: true,
       textureQuality: s.textureQuality || 512,
       anisotropy: Math.min(s.anisotropy || 1, this.hw.maxAnisotropy || 1),
-    });
+    };
+    const laserBeams = [];
+    let primaryPreviewModel = null;
+
+    if (isAkimbo) {
+      const container = new THREE.Group();
+      container.name = `AkimboPreview_${weaponDef.id}`;
+      const rightModel = buildWeaponModel(weaponDef, customConfig, buildOpts);
+      const leftModel = buildWeaponModel(weaponDef, customConfig, buildOpts);
+      rightModel.position.set(0.11, -0.012, 0.02);
+      rightModel.rotation.y = 0.07;
+      leftModel.position.set(-0.11, 0.014, -0.02);
+      leftModel.rotation.y = -0.07;
+      container.add(rightModel, leftModel);
+      if (rightModel.userData?.laserBeam) laserBeams.push(rightModel.userData.laserBeam);
+      if (leftModel.userData?.laserBeam) laserBeams.push(leftModel.userData.laserBeam);
+      this.currentModel = container;
+      primaryPreviewModel = rightModel;
+    } else {
+      const model = buildWeaponModel(weaponDef, customConfig, buildOpts);
+      if (model.userData?.laserBeam) laserBeams.push(model.userData.laserBeam);
+      this.currentModel = model;
+      primaryPreviewModel = model;
+    }
+
     // Slightly scale up pistols & melee for dramatic Gunsmith view (keep long katana nicely framed)
     const scale = weaponDef.slot === 'secondary' ? 1.55 : weaponDef.slot === 'melee' ? (weaponDef.id === 'katana' ? 1.08 : 1.45) : 1.05;
     this.currentModel.scale.setScalar(scale);
-    // Center around origin excluding long laser beam mesh
-    const laserBeam = this.currentModel.userData?.laserBeam;
-    if (laserBeam) laserBeam.visible = false;
+
+    // Center around origin excluding long laser beam meshes
+    for (const lb of laserBeams) lb.visible = false;
     this.currentModel.updateMatrixWorld(true);
     const box = new THREE.Box3();
     this.currentModel.traverse((o) => {
-      if (o.isMesh && o.visible && o !== laserBeam) {
+      if (o.isMesh && o.visible && !laserBeams.includes(o)) {
         o.castShadow = useShadows;
         o.receiveShadow = useShadows;
         box.expandByObject(o);
       }
     });
-    if (laserBeam) laserBeam.visible = true;
+    for (const lb of laserBeams) lb.visible = true;
+
     const center = new THREE.Vector3();
     const size = new THREE.Vector3();
     box.getCenter(center);
@@ -329,26 +361,121 @@ export class ArmoryScene {
     this.currentModel.position.sub(center);
     this.holder.add(this.currentModel);
 
-    // Adjust overview distance dynamically so long rifles/snipers/silencers never touch left panel
-    this.overviewDist = Math.max(1.92, Math.max(size.x, size.y * 1.4, size.z) * 2.15);
+    // Compute centered Box3 in holder space for exact viewport/camera framing checks
+    this.holder.updateMatrixWorld(true);
+    const centeredBox = new THREE.Box3(
+      box.min.clone().sub(center),
+      box.max.clone().sub(center)
+    );
+    this.centeredBox = centeredBox;
+
+    // Extract actual socket anchors in holder local space (relative to centered weapon)
+    const toHolderLocal = (node) => {
+      if (!node) return null;
+      const wp = new THREE.Vector3();
+      node.getWorldPosition(wp);
+      return this.holder.worldToLocal(wp);
+    };
+    const rootPtToHolder = (pt) => {
+      if (!pt || !primaryPreviewModel) return null;
+      const wp = pt.clone().applyMatrix4(primaryPreviewModel.matrixWorld);
+      return this.holder.worldToLocal(wp);
+    };
+    const weaponSpan = Math.max(size.x, size.y * 1.35, size.z);
+    const makeAnchor = (slotId, rawPos) => {
+      const preset = SLOT_FOCUS[slotId] || SLOT_FOCUS.overview;
+      const clamped = (rawPos || new THREE.Vector3()).clone().clamp(centeredBox.min, centeredBox.max);
+      const target = clamped.clone().multiplyScalar(0.68);
+      target.clamp(centeredBox.min, centeredBox.max);
+      const dist = THREE.MathUtils.clamp(
+        Math.max(weaponSpan * (preset.spanFactor || 1.18), clamped.length() * 1.75, preset.minDist || 0.72),
+        0.68,
+        Math.max(1.1, this.overviewDist * 0.96)
+      );
+      return { anchor: clamped, target, dist, yaw: preset.yaw, pitch: preset.pitch };
+    };
+
+    // Adjust overview distance dynamically so long rifles/snipers/silencers/akimbo never touch left panel
+    this.overviewDist = Math.max(1.92, weaponSpan * 2.15 + (isAkimbo ? 0.25 : 0));
+
+    const muzzlePos = toHolderLocal(primaryPreviewModel.getObjectByName('socket_muzzle'))
+      || rootPtToHolder(primaryPreviewModel.userData?.muzzlePoint)
+      || new THREE.Vector3(0, 0.01, centeredBox.min.z * 0.85);
+    const opticPos = toHolderLocal(primaryPreviewModel.getObjectByName('socket_optic'))
+      || rootPtToHolder(primaryPreviewModel.userData?.opticEyePoint)
+      || new THREE.Vector3(0, centeredBox.max.y * 0.65, 0);
+    const underPos = toHolderLocal(primaryPreviewModel.getObjectByName('socket_underbarrel'))
+      || new THREE.Vector3(0, centeredBox.min.y * 0.45, centeredBox.min.z * 0.45);
+    const laserPos = toHolderLocal(primaryPreviewModel.getObjectByName('socket_laser'))
+      || new THREE.Vector3(centeredBox.max.x * 0.6, 0.01, centeredBox.min.z * 0.42);
+    const magPos = toHolderLocal(primaryPreviewModel.getObjectByName('socket_mag'))
+      || new THREE.Vector3(0, centeredBox.min.y * 0.55, 0);
+    const stockPos = toHolderLocal(primaryPreviewModel.getObjectByName('socket_stock'))
+      || new THREE.Vector3(0, 0, centeredBox.max.z * 0.65);
+    const barrelPos = muzzlePos.clone().multiplyScalar(0.55);
+
+    this.dynamicSlotFocus = {
+      overview: {
+        anchor: new THREE.Vector3(0, 0, 0),
+        target: new THREE.Vector3(0, 0.01, 0),
+        dist: this.overviewDist,
+        yaw: SLOT_FOCUS.overview.yaw,
+        pitch: SLOT_FOCUS.overview.pitch,
+      },
+      optic: makeAnchor('optic', opticPos),
+      muzzle: makeAnchor('muzzle', muzzlePos),
+      barrel: makeAnchor('barrel', barrelPos),
+      underbarrel: makeAnchor('underbarrel', underPos),
+      laser: makeAnchor('laser', laserPos),
+      magazine: makeAnchor('magazine', magPos),
+      stock: makeAnchor('stock', stockPos),
+    };
+
     if (this.contactShadow) {
       const span = Math.max(0.85, Math.min(2.1, size.z * 1.15));
       this.contactShadow.scale.set(span / 1.4, 1, 1);
     }
     if (this.currentFocusSlot === 'overview') {
       this.goalDist = this.overviewDist;
+      this.goalTarget.set(0, 0.01, 0);
       if (!hadModel) this.dist = this.overviewDist;
+    } else {
+      this.focusSlot(this.currentFocusSlot, this.autoSpin);
     }
   }
 
   focusSlot(slotId = 'overview', autoSpin = false) {
     this.currentFocusSlot = slotId;
-    const preset = SLOT_FOCUS[slotId] || SLOT_FOCUS.overview;
+    const dyn = this.dynamicSlotFocus?.[slotId];
+    const preset = dyn || SLOT_FOCUS[slotId] || SLOT_FOCUS.overview;
     this.goalDist = slotId === 'overview' ? (this.overviewDist || preset.dist) : preset.dist;
     this.goalTarget.copy(preset.target);
     this.goalYaw = preset.yaw;
     this.goalPitch = preset.pitch;
     this.autoSpin = autoSpin;
+  }
+
+  getFocusDebug() {
+    if (!this.camera || !this.centeredBox) return null;
+    this.camera.updateMatrixWorld(true);
+    const sz = new THREE.Vector3();
+    this.centeredBox.getSize(sz);
+    const slotKey = this.currentFocusSlot || 'overview';
+    const dyn = this.dynamicSlotFocus?.[slotKey];
+    const anchor = dyn ? dyn.anchor.clone() : new THREE.Vector3(0, 0, 0);
+    const centerP = new THREE.Vector3(0, this.holder.position.y, 0).project(this.camera);
+    const anchorW = anchor.clone().add(this.holder.position).project(this.camera);
+    const inViewport = Math.abs(anchorW.x) <= 0.92 && Math.abs(anchorW.y) <= 0.92 && anchorW.z >= -1 && anchorW.z <= 1;
+    return {
+      currentFocusSlot: slotKey,
+      isAkimboPreview: Boolean(this.isAkimboPreview),
+      weaponSize: { x: +sz.x.toFixed(3), y: +sz.y.toFixed(3), z: +sz.z.toFixed(3) },
+      target: { x: +this.goalTarget.x.toFixed(3), y: +this.goalTarget.y.toFixed(3), z: +this.goalTarget.z.toFixed(3) },
+      dist: +this.goalDist.toFixed(3),
+      centerNdc: { x: +centerP.x.toFixed(3), y: +centerP.y.toFixed(3) },
+      anchorNdc: { x: +anchorW.x.toFixed(3), y: +anchorW.y.toFixed(3) },
+      inViewport,
+    };
   }
 
   start() {

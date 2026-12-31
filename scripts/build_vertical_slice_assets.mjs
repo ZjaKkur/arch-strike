@@ -717,12 +717,12 @@ async function buildP320Glb() {
   for (let z = -0.088; z <= -0.060; z += 0.010) {
     addB(gDark, 0.037, 0.020, 0.004, 0, 0.022, z); // Front serrations
   }
-  // 3-dot combat iron sights integrated cleanly on slide (center line y = 0.052)
+  // Suppressor-height 3-dot combat iron sights integrated cleanly on slide (clear line above compact silencer)
   const gRear = [];
-  addB(gRear, 0.009, 0.013, 0.014, -0.010, 0.048, 0.082);
-  addB(gRear, 0.009, 0.013, 0.014, 0.010, 0.048, 0.082);
+  addB(gRear, 0.009, 0.017, 0.014, -0.010, 0.052, 0.082);
+  addB(gRear, 0.009, 0.017, 0.014, 0.010, 0.052, 0.082);
   const gFront = [];
-  addB(gFront, 0.005, 0.013, 0.014, 0, 0.048, -0.092);
+  addB(gFront, 0.005, 0.017, 0.014, 0, 0.052, -0.092);
 
   // Barrel & muzzle crown
   addC(gBar, 0.0085, 0.009, 0.14, 12, 0, 0.022, -0.118);
@@ -745,7 +745,7 @@ async function buildP320Glb() {
   addSocket(root, 'socket_charm', -0.022, 0.006, 0.025);
   addSocket(root, 'grip_left', -0.016, -0.094, 0.056);
   addSocket(root, 'grip_right', 0.008, -0.082, 0.068);
-  addSocket(root, 'eye_point', 0, 0.052, 0.125);
+  addSocket(root, 'eye_point', 0, 0.059, 0.125);
   addSocket(root, 'muzzle_point', 0, 0.022, -0.195);
   addSocket(root, 'eject_point', 0.022, 0.026, -0.008);
 
@@ -826,16 +826,29 @@ async function buildAttachmentsGlbs() {
 
   await makeAtt('att_optic_thermal', (r) => {
     const b = [], l = [], ret = [];
-    addB(b, 0.052, 0.046, 0.145, 0, 0.033, -0.01);
-    addC(b, 0.025, 0.027, 0.042, 12, 0, 0.035, -0.092);
-    addC(l, 0.021, 0.021, 0.004, 12, 0, 0.035, -0.114);
-    addB(ret, 0.018, 0.010, 0.024, -0.019, 0.058, 0.010);
+    // Sculpted FLIR thermal housing body
+    addB(b, 0.050, 0.044, 0.138, 0, 0.032, -0.008);
+    addB(b, 0.054, 0.012, 0.092, 0, 0.011, -0.004); // QD rail mount clamp
+    addB(b, 0.018, 0.010, 0.026, -0.016, 0.057, 0.008); // Top battery/button pad (dark metal, NOT reticle!)
+    addB(b, 0.016, 0.008, 0.022, 0.014, 0.056, -0.006); // Top turret knob
+    // Heat-sink cooling ribs along top housing
+    for (const rz of [-0.048, -0.034, -0.020]) {
+      addB(b, 0.042, 0.005, 0.006, 0, 0.056, rz);
+    }
+    // Objective bell & rubber eyecup
+    addC(b, 0.026, 0.028, 0.044, 12, 0, 0.034, -0.092);
+    addC(b, 0.028, 0.028, 0.008, 12, 0, 0.034, -0.082); // Focus knurl ring
+    addC(b, 0.021, 0.024, 0.024, 12, 0, 0.034, 0.072); // Rear eyepiece bellows
+    addC(l, 0.021, 0.021, 0.004, 12, 0, 0.034, -0.115);
+    // Tiny internal crosshair reticle only (zero external red patch!)
+    addB(ret, 0.008, 0.0014, 0.0014, 0, 0.034, 0.068);
+    addB(ret, 0.0014, 0.008, 0.0014, 0, 0.034, 0.068);
     r.add(
       partMesh('mesh_body', b, mDark),
       partMesh('mesh_lens', l, makeMat('mat_flir_lens', '#0ea5e9', 0.12, 0.2, { emissive: '#0284c7', emissiveIntensity: 0.45 })),
       partMesh('reticle_mesh', ret, makeMat('reticle_mesh', '#22d3ee', 0.2, 0, { emissive: '#22d3ee', emissiveIntensity: 0.9 }))
     );
-    addSocket(r, 'eye_point', 0, 0.035, 0.09);
+    addSocket(r, 'eye_point', 0, 0.034, 0.095);
   });
 
   await makeAtt('att_muzzle_silencer', (r) => {
@@ -1829,18 +1842,31 @@ async function buildStage3WeaponFamiliesGlbs() {
     addSocket(r, 'eject_point', 0.028, 0.012, -0.01);
   });
 
-  // 6) Vector .45 (distinctive downward Super-V delayed blowback housing)
+  // 6) Vector .45 (distinctive rearward-swept ~22° Super-V housing + recessed dark-metal panel details)
   await makeWeapon('weapon_smg_vector', 'smg_vector', 3500, (r) => {
     const gRec = [], gStk = [], gDark = [], gBolt = [], gBar = [], gRear = [], gFront = [];
-    // Boxy low-bore upper + iconic angled Super-V recoil housing
-    addB(gRec, 0.052, 0.046, 0.34, 0, 0.016, -0.045);
-    addB(gRec, 0.048, 0.125, 0.096, 0, -0.058, -0.115, 0.28); // Super-V downward slab
-    addB(gDark, 0.050, 0.016, 0.088, 0, -0.112, -0.132, 0.28);
+    // Boxy low-bore upper with chamfered top cover
+    addB(gRec, 0.052, 0.044, 0.34, 0, 0.016, -0.045);
+    addB(gRec, 0.042, 0.010, 0.32, 0, 0.040, -0.045);
+    // Super-V downward magwell slab swept backward (-0.38 rad = ~21.8° so bottom sweeps +Z, parallel to grip!)
+    addB(gRec, 0.048, 0.128, 0.092, 0, -0.056, -0.105, -0.38);
+    addB(gDark, 0.052, 0.018, 0.088, 0, -0.114, -0.082, -0.38); // Flared magwell collar
+    // Dark recessed structural panels, vents, selector & hinge to eliminate flat-white look
+    addB(gDark, 0.054, 0.020, 0.068, 0, 0.018, -0.028); // Ejection port / side upper recess
+    addB(gDark, 0.052, 0.018, 0.058, 0, -0.050, -0.105, -0.38); // Diagonal Super-V side relief plate
+    addB(gDark, 0.052, 0.014, 0.046, 0, -0.084, -0.092, -0.38); // Lower Super-V pin channel
+    addB(gDark, 0.054, 0.024, 0.024, 0, 0.014, 0.118); // Folding stock hinge block
+    addB(gDark, 0.050, 0.014, 0.056, 0, -0.010, -0.180); // Handguard vent shroud
+    addB(gDark, 0.054, 0.010, 0.022, 0, -0.008, 0.032); // Ambi fire selector bar
+    // Receiver cross-pins
+    addC(gDark, 0.004, 0.004, 0.058, 6, 0, 0.002, -0.092, 0, 0, Math.PI / 2);
+    addC(gDark, 0.004, 0.004, 0.058, 6, 0, -0.036, -0.132, 0, 0, Math.PI / 2);
     // High-mounted pistol grip & bridge
     addB(gStk, 0.032, 0.118, 0.048, 0, -0.072, 0.082, -0.26);
     addB(gDark, 0.012, 0.006, 0.064, 0, -0.036, 0.016);
+    addB(gDark, 0.008, 0.020, 0.008, 0, -0.022, 0.032, -0.22); // Trigger blade
     // Long continuous top rail
-    addRail(gDark, 0.034, 0.009, -0.21, 0.12, 0.044);
+    addRail(gDark, 0.034, 0.009, -0.21, 0.12, 0.045);
     addB(gBolt, 0.012, 0.014, 0.034, -0.030, 0.016, -0.105);
     // Low-axis barrel flush ahead of Super-V block
     addC(gBar, 0.010, 0.012, 0.14, 12, 0, 0.010, -0.265);
@@ -1866,10 +1892,10 @@ async function buildStage3WeaponFamiliesGlbs() {
     addSocket(r, 'socket_muzzle', 0, 0.010, -0.335);
     addSocket(r, 'socket_underbarrel', 0, -0.016, -0.205);
     addSocket(r, 'socket_laser', 0.028, 0.014, -0.185);
-    addSocket(r, 'socket_mag', 0, -0.048, -0.088);
+    addSocket(r, 'socket_mag', 0, -0.094, -0.090, -0.38, 0, 0);
     addSocket(r, 'socket_stock', 0, 0.016, 0.128);
     addSocket(r, 'socket_charm', -0.030, 0.008, -0.015);
-    addSocket(r, 'grip_left', -0.014, -0.068, -0.14);
+    addSocket(r, 'grip_left', -0.014, -0.068, -0.135);
     addSocket(r, 'grip_right', 0.0, -0.056, 0.086);
     addSocket(r, 'eye_point', 0, 0.075, 0.155);
     addSocket(r, 'muzzle_point', 0, 0.010, -0.35);
@@ -1904,7 +1930,7 @@ async function buildStage3WeaponFamiliesGlbs() {
     addSocket(r, 'socket_muzzle', 0, 0.010, -0.212);
     addSocket(r, 'socket_underbarrel', 0, -0.024, -0.095);
     addSocket(r, 'socket_laser', 0.025, 0.006, -0.09);
-    addSocket(r, 'socket_mag', 0, -0.056, 0.046);
+    addSocket(r, 'socket_mag', 0, -0.098, 0.046, -0.10, 0, 0);
     addSocket(r, 'socket_stock', 0, 0.006, 0.100);
     addSocket(r, 'socket_charm', -0.026, 0.006, 0.01);
     addSocket(r, 'grip_left', -0.018, -0.082, 0.028);
@@ -2141,9 +2167,9 @@ async function buildStage3WeaponFamiliesGlbs() {
       addB(gDark, 0.042, 0.026, 0.004, 0, 0.026, z);
     }
     addC(gBar, 0.010, 0.011, 0.16, 12, 0, 0.026, -0.142);
-    addB(gRear, 0.010, 0.014, 0.014, -0.011, 0.052, 0.088);
-    addB(gRear, 0.010, 0.014, 0.014, 0.011, 0.052, 0.088);
-    addB(gFront, 0.006, 0.014, 0.016, 0, 0.052, -0.112);
+    addB(gRear, 0.010, 0.017, 0.014, -0.011, 0.055, 0.088);
+    addB(gRear, 0.010, 0.017, 0.014, 0.011, 0.055, 0.088);
+    addB(gFront, 0.006, 0.017, 0.016, 0, 0.055, -0.112);
 
     r.add(
       partMesh('mesh_frame', gFrame, mRec),
@@ -2164,7 +2190,7 @@ async function buildStage3WeaponFamiliesGlbs() {
     addSocket(r, 'socket_charm', -0.024, 0.008, 0.028);
     addSocket(r, 'grip_left', -0.016, -0.094, 0.058);
     addSocket(r, 'grip_right', 0.008, -0.082, 0.070);
-    addSocket(r, 'eye_point', 0, 0.056, 0.125);
+    addSocket(r, 'eye_point', 0, 0.062, 0.125);
     addSocket(r, 'muzzle_point', 0, 0.026, -0.232);
     addSocket(r, 'eject_point', 0.024, 0.030, -0.012);
   });
@@ -2924,7 +2950,7 @@ async function main() {
 
   const totalSizeKB = +manifestEntries.reduce((acc, e) => acc + e.sizeKB, 0).toFixed(2);
   const manifest = {
-    version: '2.0-stage4',
+    version: '2.0-stage5',
     generatedBy: 'scripts/build_vertical_slice_assets.mjs',
     license: 'MIT',
     totalAssets: manifestEntries.length,

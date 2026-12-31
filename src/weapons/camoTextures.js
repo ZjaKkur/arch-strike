@@ -192,6 +192,81 @@ export function getCamoTexture(camoId, tintHex = '#383d44', texSize = 256, aniso
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = Math.max(1, anisotropy || 1);
+  tex.userData = { sharedAsset: true };
+  tex.needsUpdate = true;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+export function getWeaponMicroBumpTexture(finish = 'matte', texSize = 256, anisotropy = 1) {
+  if (typeof document === 'undefined') return null;
+  const size = Math.min(512, [256, 512, 1024].includes(Number(texSize)) ? Number(texSize) : 256);
+  const kind = finish === 'carbon' ? 'carbon' : (finish === 'metallic' || finish === 'anodized' || finish === 'gold' || finish === 'damascus') ? 'brushed' : 'polymer';
+  const key = `bump|${kind}|${size}`;
+  if (textureCache.has(key)) {
+    const cached = textureCache.get(key);
+    if (cached.anisotropy !== anisotropy) {
+      cached.anisotropy = Math.max(1, anisotropy || 1);
+      cached.needsUpdate = true;
+    }
+    return cached;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const rand = seededRand(kind.split('').reduce((a, c) => a + c.charCodeAt(0) * 31, 419));
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+
+  if (kind === 'brushed') {
+    for (let y = 0; y < size; y++) {
+      const v = Math.round(112 + rand() * 34);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(0, y, size, 1);
+    }
+    for (let i = 0; i < Math.round(size * 0.7); i++) {
+      const v = rand() > 0.5 ? 168 : 96;
+      ctx.fillStyle = `rgba(${v},${v},${v},0.16)`;
+      ctx.fillRect(rand() * size, rand() * size, 18 + rand() * 44, 1);
+    }
+  } else if (kind === 'carbon') {
+    const step = Math.max(6, Math.round(size / 24));
+    for (let y = 0; y < size; y += step) {
+      for (let x = 0; x < size; x += step) {
+        const even = Math.round((x + y) / step) % 2 === 0;
+        ctx.fillStyle = even ? '#a8a8a8' : '#646464';
+        ctx.fillRect(x, y, step - 1, step / 2);
+        ctx.fillStyle = even ? '#5e5e5e' : '#a0a0a0';
+        ctx.fillRect(x, y + step / 2, step - 1, step / 2 - 1);
+      }
+    }
+  } else {
+    // Tactile matte polymer / bead-blasted machined steel micro-grain
+    const dots = size >= 512 ? 5200 : 2200;
+    for (let i = 0; i < dots; i++) {
+      const v = Math.round(96 + rand() * 68);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(rand() * size, rand() * size, 2, 2);
+    }
+    // Subtle machined seam panels so light guns like Vector .45 catch directional relief
+    ctx.strokeStyle = 'rgba(40,40,40,0.22)';
+    ctx.lineWidth = Math.max(1, size / 256);
+    for (let i = 0; i < size; i += size / 4) {
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(size, i);
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.anisotropy = Math.max(1, anisotropy || 1);
+  tex.userData = { sharedAsset: true };
   tex.needsUpdate = true;
   textureCache.set(key, tex);
   return tex;
@@ -224,9 +299,12 @@ export function createWeaponMaterial({
     });
   }
 
+  const bumpMap = getWeaponMicroBumpTexture(camo === 'carbon_fiber' ? 'carbon' : finish, textureQuality, anisotropy);
   return new THREE.MeshStandardMaterial({
     color: new THREE.Color(col),
     map,
+    bumpMap: bumpMap || undefined,
+    bumpScale: bumpMap ? (finish === 'carbon' || camo === 'carbon_fiber' ? 0.008 : 0.0045) : 0,
     roughness: camo === 'gold' ? 0.16 : camo === 'platinum' ? 0.22 : camo === 'diamond' ? 0.14 : finishDef.roughness,
     metalness: camo === 'gold' ? 0.96 : camo === 'platinum' ? 0.92 : camo === 'diamond' ? 0.85 : finishDef.metalness,
     emissive: new THREE.Color(emColor),

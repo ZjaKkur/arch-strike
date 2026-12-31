@@ -95,10 +95,45 @@ function makeTileTexture(key, base, accent, pattern = 'grid', texSize = 256, ani
       ctx.fillRect(hash01(i * 19.31 + 0.7) * size, hash01(i * 47.73 + 2.1) * size, 3 * s, 3 * s);
     }
   } else if (pattern === 'grass') {
-    const blades = size >= 512 ? 1100 : 650;
+    // Organic multi-tone soil/moss patches so large maps (Blackout Island) never show blocky squares
+    const patches = size >= 512 ? 90 : 42;
+    for (let i = 0; i < patches; i++) {
+      const px = hash01(i * 11.73 + 0.4) * size;
+      const py = hash01(i * 37.91 + 2.8) * size;
+      const pr = (18 + hash01(i * 53.21 + 1.3) * 34) * s;
+      const grad = ctx.createRadialGradient(px, py, 2 * s, px, py, pr);
+      if (i % 3 === 0) {
+        grad.addColorStop(0, 'rgba(116,96,62,0.22)');
+        grad.addColorStop(1, 'rgba(116,96,62,0)');
+      } else if (i % 3 === 1) {
+        grad.addColorStop(0, 'rgba(104,142,74,0.24)');
+        grad.addColorStop(1, 'rgba(104,142,74,0)');
+      } else {
+        grad.addColorStop(0, 'rgba(46,72,34,0.20)');
+        grad.addColorStop(1, 'rgba(46,72,34,0)');
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const grains = size >= 512 ? 1400 : 500;
+    for (let i = 0; i < grains; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(92,76,48,0.12)' : 'rgba(210,224,180,0.06)';
+      ctx.fillRect(hash01(i * 17.13 + 0.9) * size, hash01(i * 41.37 + 1.5) * size, 1.8 * s, 1.8 * s);
+    }
+    const blades = size >= 512 ? 2400 : 900;
+    ctx.lineWidth = Math.max(1, 1.1 * s);
     for (let i = 0; i < blades; i++) {
-      ctx.fillStyle = i % 2 === 0 ? accent : 'rgba(0,0,0,0.08)';
-      ctx.fillRect(hash01(i * 23.17 + 3.4) * size, hash01(i * 61.89 + 1.9) * size, 4 * s, 8 * s);
+      const bx = hash01(i * 23.17 + 3.4) * size;
+      const by = hash01(i * 61.89 + 1.9) * size;
+      const tilt = (hash01(i * 9.41 + 0.3) - 0.5) * 4 * s;
+      const bh = (3.5 + hash01(i * 31.7 + 4.2) * 5.5) * s;
+      ctx.strokeStyle = i % 3 === 0 ? accent : i % 3 === 1 ? 'rgba(34,56,26,0.34)' : 'rgba(128,158,86,0.28)';
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + tilt, by - bh);
+      ctx.stroke();
     }
   } else if (pattern === 'hazard') {
     ctx.fillStyle = base;
@@ -127,9 +162,92 @@ function makeTileTexture(key, base, accent, pattern = 'grid', texSize = 256, ani
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.anisotropy = Math.max(1, anisotropy || 1);
+  tex.userData = { sharedAsset: true };
   texCache.set(cacheKey, tex);
   return tex;
+}
+
+function makeDetailBumpTexture(pattern, texSize = 256, anisotropy = 1, repeatX = 1, repeatY = 1) {
+  if (typeof document === 'undefined') return null;
+  const size = Math.min(512, [256, 512, 1024].includes(Number(texSize)) ? Number(texSize) : 256);
+  const key = `bump|${pattern}|sz:${size}|rep:${repeatX}x${repeatY}`;
+  if (texCache.has(key)) {
+    const cached = texCache.get(key);
+    if (cached && cached.anisotropy !== anisotropy) {
+      cached.anisotropy = Math.max(1, anisotropy || 1);
+      cached.needsUpdate = true;
+    }
+    return cached;
+  }
+
+  const baseKey = `bump|${pattern}|sz:${size}`;
+  let baseTex = texCache.get(baseKey);
+  if (!baseTex) {
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    const s = size / 256;
+    const hash01 = (n) => {
+      const x = Math.sin(n) * 43758.5453123;
+      return x - Math.floor(x);
+    };
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, size, size);
+    if (pattern === 'container') {
+      for (let x = 0; x < size; x += 24 * s) {
+        ctx.fillStyle = Math.round(x / (24 * s)) % 2 === 0 ? '#505050' : '#b2b2b2';
+        ctx.fillRect(x, 0, 12 * s, size);
+      }
+    } else if (pattern === 'sandstone') {
+      const rowH = 32 * s;
+      ctx.strokeStyle = '#383838';
+      ctx.lineWidth = 2.5 * s;
+      for (let y = 0; y < size; y += rowH) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size, y); ctx.stroke();
+        const offset = Math.round(y / rowH) % 2 === 0 ? 0 : 32 * s;
+        for (let x = offset; x < size; x += 64 * s) {
+          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + rowH); ctx.stroke();
+        }
+      }
+    } else if (pattern === 'grass') {
+      const nCount = size >= 512 ? 3200 : 1200;
+      for (let i = 0; i < nCount; i++) {
+        const v = Math.round(80 + hash01(i * 19.7 + 1.1) * 100);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(hash01(i * 13.3 + 0.5) * size, hash01(i * 43.9 + 2.2) * size, 2 * s, 4 * s);
+      }
+    } else {
+      const nCount = size >= 512 ? 2400 : 950;
+      for (let i = 0; i < nCount; i++) {
+        const v = Math.round(88 + hash01(i * 29.1 + 0.7) * 86);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(hash01(i * 15.7 + 3.1) * size, hash01(i * 51.3 + 0.8) * size, 2.5 * s, 2.5 * s);
+      }
+    }
+    baseTex = new THREE.CanvasTexture(c);
+    baseTex.wrapS = THREE.RepeatWrapping;
+    baseTex.wrapT = THREE.RepeatWrapping;
+    baseTex.generateMipmaps = true;
+    baseTex.minFilter = THREE.LinearMipmapLinearFilter;
+    baseTex.anisotropy = Math.max(1, anisotropy || 1);
+    baseTex.userData = { sharedAsset: true };
+    texCache.set(baseKey, baseTex);
+  }
+
+  let out = baseTex;
+  if (repeatX !== 1 || repeatY !== 1) {
+    out = baseTex.clone();
+    out.repeat.set(repeatX, repeatY);
+    out.anisotropy = Math.max(1, anisotropy || 1);
+    out.userData = { sharedAsset: true };
+    out.needsUpdate = true;
+    texCache.set(key, out);
+  }
+  return out;
 }
 
 function makeMat(texKey, color, accent, pattern, opts = {}) {
@@ -138,9 +256,9 @@ function makeMat(texKey, color, accent, pattern, opts = {}) {
   const aniso = Math.max(1, opts.anisotropy || 1);
   const map = makeTileTexture(texKey, color, accent, pattern, texSize, aniso);
   let matTex = map;
+  const rx = opts.repeatX || 1;
+  const ry = opts.repeatY || 1;
   if (map && (opts.repeatX || opts.repeatY)) {
-    const rx = opts.repeatX || 1;
-    const ry = opts.repeatY || 1;
     const repKey = `${texKey}|sz:${texSize}|rep:${rx}x${ry}`;
     if (texCache.has(repKey)) {
       matTex = texCache.get(repKey);
@@ -152,6 +270,7 @@ function makeMat(texKey, color, accent, pattern, opts = {}) {
       matTex = map.clone();
       matTex.repeat.set(rx, ry);
       matTex.anisotropy = aniso;
+      matTex.userData = { sharedAsset: true };
       matTex.needsUpdate = true;
       texCache.set(repKey, matTex);
     }
@@ -161,8 +280,12 @@ function makeMat(texKey, color, accent, pattern, opts = {}) {
   };
   if (matTex) params.map = matTex;
   if (perf) return new THREE.MeshLambertMaterial(params);
+  const useBump = pattern === 'grass' || pattern === 'sandstone' || pattern === 'asphalt' || pattern === 'container';
+  const bumpMap = useBump ? makeDetailBumpTexture(pattern, texSize, aniso, rx, ry) : null;
   return new THREE.MeshStandardMaterial({
     ...params,
+    bumpMap: bumpMap || undefined,
+    bumpScale: bumpMap ? (pattern === 'grass' ? 0.028 : 0.018) : 0,
     roughness: opts.roughness ?? 0.85,
     metalness: opts.metalness ?? 0.08,
   });
@@ -204,17 +327,18 @@ class MapBuilderCtx {
       anisotropy: this.anisotropy,
       ...extra,
     });
+    const floorRep = Math.max(14, Math.round((mapDef.size || 96) * 0.42));
     this.mats = {
       sand: makeMat('sand', '#c9b185', '#a98e63', 'sandstone', mOpts({ repeatX: 2, repeatY: 1 })),
       sandDark: makeMat('sandDark', '#a6895e', '#7f6743', 'sandstone', mOpts({ repeatX: 2, repeatY: 1 })),
-      sandFloor: makeMat('sandFloor', '#d4be92', '#bfa574', 'sandstone', mOpts({ repeatX: 16, repeatY: 16 })),
+      sandFloor: makeMat('sandFloor', '#d4be92', '#bfa574', 'sandstone', mOpts({ repeatX: floorRep, repeatY: floorRep })),
       concrete: makeMat('concrete', '#78808a', '#5a616b', 'grid', mOpts({ repeatX: 2, repeatY: 2 })),
-      concreteFloor: makeMat('concreteFloor', '#5f6770', '#484f57', 'asphalt', mOpts({ repeatX: 14, repeatY: 14 })),
-      asphalt: makeMat('asphalt', '#3b4047', '#2b3036', 'asphalt', mOpts({ repeatX: 12, repeatY: 12 })),
-      grass: makeMat('grass', '#547342', '#64854f', 'grass', mOpts({ repeatX: 18, repeatY: 18 })),
+      concreteFloor: makeMat('concreteFloor', '#5f6770', '#484f57', 'asphalt', mOpts({ repeatX: Math.round(floorRep * 0.85), repeatY: Math.round(floorRep * 0.85) })),
+      asphalt: makeMat('asphalt', '#3b4047', '#2b3036', 'asphalt', mOpts({ repeatX: Math.round(floorRep * 0.7), repeatY: Math.round(floorRep * 0.7) })),
+      grass: makeMat('grass', '#4f6e3d', '#6d9152', 'grass', mOpts({ repeatX: floorRep, repeatY: floorRep })),
       crate: makeMat('crate', '#9b7448', '#5e4327', 'crate', mOpts()),
       rustMetal: makeMat('rustMetal', '#7c4c34', '#522e1d', 'container', mOpts({ metalness: 0.42, roughness: 0.62 })),
-      rustFloor: makeMat('rustFloor', '#b07b51', '#8c5f3b', 'asphalt', mOpts({ repeatX: 14, repeatY: 14 })),
+      rustFloor: makeMat('rustFloor', '#b07b51', '#8c5f3b', 'asphalt', mOpts({ repeatX: Math.round(floorRep * 0.85), repeatY: Math.round(floorRep * 0.85) })),
       contBlue: makeMat('contBlue', '#2b547e', '#1a3552', 'container', mOpts({ repeatX: 2, repeatY: 1, metalness: 0.35, roughness: 0.56 })),
       contRed: makeMat('contRed', '#8b2f2f', '#5c1e1e', 'container', mOpts({ repeatX: 2, repeatY: 1, metalness: 0.35, roughness: 0.56 })),
       contGreen: makeMat('contGreen', '#2d6a4f', '#1b4332', 'container', mOpts({ repeatX: 2, repeatY: 1, metalness: 0.35, roughness: 0.56 })),
@@ -855,10 +979,14 @@ function buildShipmentYard(ctx) {
     ctx.group.add(body);
     const rimTop = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.08, 12), ctx.mats.steel);
     rimTop.position.set(bx, by + 1.06, bz);
+    rimTop.castShadow = ctx.castShadows;
+    rimTop.receiveShadow = ctx.castShadows;
     rimTop.userData.isDetailProp = true;
     ctx.group.add(rimTop);
     const rimMid = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.08, 12), ctx.mats.steel);
     rimMid.position.set(bx, by + 0.58, bz);
+    rimMid.castShadow = ctx.castShadows;
+    rimMid.receiveShadow = ctx.castShadows;
     rimMid.userData.isDetailProp = true;
     ctx.group.add(rimMid);
   });
@@ -1456,6 +1584,7 @@ function mergeStaticMapMeshes(ctx) {
 
   const veryCompactMap = (ctx.mapDef.size || 96) <= 52;
   const compactMap = (ctx.mapDef.size || 96) <= 72;
+  const unifyCompactLow = veryCompactMap && ctx.propDensity === 'low';
   const buckets = new Map();
   const toRemove = [];
   ctx.group.traverse((o) => {
@@ -1463,7 +1592,7 @@ function mergeStaticMapMeshes(ctx) {
     if (hasNoMergeAncestor(o)) return;
     if (o.material?.transparent && (o.material.opacity ?? 1) < 0.99) return;
     const mat = o.material;
-    const isDetail = Boolean(o.userData?.isDetailProp);
+    const isDetail = Boolean(o.userData?.isDetailProp) && !unifyCompactLow;
     const wp = new THREE.Vector3();
     wp.setFromMatrixPosition(o.matrixWorld);
     const key = isDetail

@@ -5,8 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { WEAPON_CATALOG, MELEE_CATALOG, EQUIPMENT_CATALOG, KILLSTREAK_CATALOG } from '../src/weapons/weaponCatalog.js';
-import { ATTACHMENT_SLOTS, ATTACHMENTS, CAMO_CATALOG, FINISH_CATALOG, computeWeaponStats, createDefaultCustomConfig } from '../src/weapons/attachmentCatalog.js';
+import { WEAPON_CATALOG, MELEE_CATALOG, EQUIPMENT_CATALOG, KILLSTREAK_CATALOG, getWeaponDef } from '../src/weapons/weaponCatalog.js';
+import {
+  ATTACHMENT_SLOTS, ATTACHMENTS, CAMO_CATALOG, FINISH_CATALOG,
+  PERK_CATALOG, getPerksForWeapon, computeWeaponStats, createDefaultCustomConfig,
+} from '../src/weapons/attachmentCatalog.js';
 import { MAP_CATALOG } from '../src/maps/mapCatalog.js';
 import { buildMap } from '../src/maps/mapBuilder.js';
 import { classifyHardwareCapabilities } from '../src/engine/hardwareProbe.js';
@@ -14,7 +17,7 @@ import { classifyHardwareCapabilities } from '../src/engine/hardwareProbe.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-// 1) All 33 reference Combat Arena weapons + extras
+// 1) All 33 reference Combat Arena weapons + 12 extras (incl. SKS)
 const REF_33 = [
   'm4a1', 'm249', 'akm', 'mp5', 'ar15', 'dbs12', 'm1911', 'mp7',
   'ss2', 'm16a4', 'r700', 'hamr', 'r870', 'mg36', 'scar_ssr', 'rpk16',
@@ -25,16 +28,21 @@ const weaponIds = new Set(WEAPON_CATALOG.map((w) => w.id));
 for (const id of REF_33) {
   assert.ok(weaponIds.has(id), `Falta arma de referencia: ${id}`);
 }
-assert.equal(WEAPON_CATALOG.length, 44, `Esperaba 44 armas de fuego, encontré ${WEAPON_CATALOG.length}`);
-assert.equal(WEAPON_CATALOG.filter((w) => w.slot === 'primary').length, 36, 'Se esperan 36 primarias');
+assert.ok(weaponIds.has('sks'), 'Falta rifle DMR SKS añadido en Etapa 5');
+assert.equal(getWeaponDef('five_seven')?.id, 'fiveseven', 'Alias five_seven debe resolver a fiveseven');
+assert.equal(getWeaponDef('m14_ebr')?.id, 'mk14_ebr', 'Alias m14_ebr debe resolver a mk14_ebr');
+assert.equal(getWeaponDef('vector45')?.id, 'vector', 'Alias vector45 debe resolver a vector');
+assert.equal(WEAPON_CATALOG.length, 45, `Esperaba 45 armas de fuego, encontré ${WEAPON_CATALOG.length}`);
+assert.equal(WEAPON_CATALOG.filter((w) => w.slot === 'primary').length, 37, 'Se esperan 37 primarias');
 assert.equal(WEAPON_CATALOG.filter((w) => w.slot === 'secondary').length, 8, 'Se esperan 8 secundarias');
 assert.equal(MELEE_CATALOG.length, 6, 'Deben existir 6 armas cuerpo a cuerpo');
 assert.equal(EQUIPMENT_CATALOG.length, 8, 'Deben existir 8 equipamientos');
 assert.equal(KILLSTREAK_CATALOG.length, 3, 'Deben existir 3 rachas');
 assert.ok(CAMO_CATALOG.length >= 14, 'Deben existir >= 14 camuflajes');
 assert.ok(FINISH_CATALOG.length >= 7, 'Deben existir >= 7 acabados');
+assert.ok(PERK_CATALOG.length >= 8, 'Deben existir >= 8 entradas en PERK_CATALOG');
 
-// 2) computeWeaponStats across every weapon and every valid attachment + integrated_silencer rule
+// 2) computeWeaponStats across every weapon and every valid attachment + perks + integrated_silencer rule
 for (const w of WEAPON_CATALOG) {
   const baseCfg = createDefaultCustomConfig(w);
   const baseStats = computeWeaponStats(w, baseCfg);
@@ -65,6 +73,34 @@ for (const w of WEAPON_CATALOG) {
     computeWeaponStats(m4, cfgB).range,
     'integrated_silencer debe bloquear bonificación extra de boca'
   );
+  // Stage 5 perks checks
+  const g18 = WEAPON_CATALOG.find((w) => w.id === 'g18');
+  const g18Base = computeWeaponStats(g18, createDefaultCustomConfig(g18));
+  const g18AkCfg = createDefaultCustomConfig(g18);
+  g18AkCfg.perk = 'akimbo';
+  const g18Ak = computeWeaponStats(g18, g18AkCfg);
+  assert.equal(g18Ak.isAkimbo, true, 'G18 debe soportar Akimbo');
+  assert.equal(g18Ak.canAds, false, 'Akimbo debe deshabilitar ADS');
+  assert.equal(g18Ak.magSize, g18Base.magSize * 2, 'Akimbo debe duplicar capacidad de cargador');
+  const sks = WEAPON_CATALOG.find((w) => w.id === 'sks');
+  const sksSfCfg = createDefaultCustomConfig(sks);
+  sksSfCfg.perk = 'select_fire';
+  const sksSf = computeWeaponStats(sks, sksSfCfg);
+  assert.equal(sksSf.hasSelectFire, true, 'SKS debe soportar select_fire');
+  assert.equal(sksSf.availableFireModes.length, 3, 'select_fire debe ofrecer 3 modos');
+  const sohCfg = createDefaultCustomConfig(m4);
+  sohCfg.perk = 'sleight_of_hand';
+  const m4Base = computeWeaponStats(m4, createDefaultCustomConfig(m4));
+  const m4Soh = computeWeaponStats(m4, sohCfg);
+  assert.ok(m4Soh.reloadTime < m4Base.reloadTime * 0.80, 'Prestidigitación debe reducir recarga ~25%');
+  const faCfg = createDefaultCustomConfig(m4);
+  faCfg.perk = 'full_ammo';
+  assert.ok(computeWeaponStats(m4, faCfg).reserve > m4Base.reserve * 1.5, 'Munición completa debe subir reserva');
+  const kabar = MELEE_CATALOG.find((w) => w.id === 'kabar');
+  assert.ok(getPerksForWeapon(kabar).some((p) => p.id === 'light_blade'), 'Melee debe incluir light_blade');
+  assert.ok(!getPerksForWeapon(m4).some((p) => p.id === 'akimbo'), 'M4A1 no debe permitir Akimbo');
+  assert.ok(getPerksForWeapon(WEAPON_CATALOG.find((w) => w.id === 'mac10')).some((p) => p.id === 'akimbo'), 'MAC-10 debe permitir Akimbo');
+  console.log('PERKS OK: akimbo, select_fire, sleight_of_hand, full_ammo, light_blade verified');
 }
 
 // 3) Unit tests for classifyHardwareCapabilities (WebKit2GTK Linux Apple GPU masking fix)
@@ -209,7 +245,7 @@ for (const mp of MAP_CATALOG) {
 const manifestPath = path.join(REPO_ROOT, 'assets', 'ASSETS_MANIFEST.json');
 assert.ok(fs.existsSync(manifestPath), 'Falta assets/ASSETS_MANIFEST.json');
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
-assert.equal(manifest.version, '2.0-stage4', `Versión de manifiesto esperada 2.0-stage4, encontré ${manifest.version}`);
+assert.equal(manifest.version, '2.0-stage5', `Versión de manifiesto esperada 2.0-stage5, encontré ${manifest.version}`);
 assert.equal(manifest.assets.length, 103, `Se esperan 103 assets GLB en Stage 4, encontré ${manifest.assets?.length}`);
 assert.ok(manifest.totalSizeMB <= 8.0, `Peso total GLB supera 8 MB: ${manifest.totalSizeMB} MB`);
 

@@ -107,6 +107,7 @@ const WEAPON_FAMILY_BY_ID = {
   akm: { assetId: 'weapon_ak', family: 'ak', barrelAnchorZ: -0.305, defaultBarrelLen: 0.44 },
   ak15: { assetId: 'weapon_ak', family: 'ak', barrelAnchorZ: -0.305, defaultBarrelLen: 0.44 },
   as_val: { assetId: 'weapon_ak', family: 'ak', barrelAnchorZ: -0.305, defaultBarrelLen: 0.44 },
+  sks: { assetId: 'weapon_ak', family: 'ak', barrelAnchorZ: -0.305, defaultBarrelLen: 0.44 },
   // Bullpup / P90
   famas: { assetId: 'weapon_bullpup', family: 'bullpup', barrelAnchorZ: -0.18, defaultBarrelLen: 0.44 },
   aug: { assetId: 'weapon_bullpup', family: 'bullpup', barrelAnchorZ: -0.18, defaultBarrelLen: 0.44 },
@@ -499,25 +500,41 @@ function buildModularGlbWeapon(weaponDef, cfg, mats, options, spec) {
   const magAssetId = resolveMagAssetId(weaponDef, family, bp, magId);
   if (sockMag && magAssetId && assetManager.has(magAssetId)) {
     const mag = assetManager.cloneModel(magAssetId);
-    if (isPistol && magId === 'drum') mag.scale.setScalar(0.68);
-    if (family === 'p90' && magId === 'drum') mag.scale.set(1.18, 1.15, 1.0);
-    else if (family === 'lmg' && magAssetId === 'att_mag_ar_drum') mag.scale.setScalar(1.08);
-    else if (magId === 'extended' && magAssetId !== 'att_mag_pistol_ext' && family !== 'p90') mag.scale.y = 1.24;
+    if (isPistol && magId === 'drum') {
+      mag.position.set(0, -0.096, 0.074);
+      mag.rotation.x = -0.26;
+      mag.scale.setScalar(0.66);
+    } else if (family === 'p90' && magId === 'drum') {
+      mag.scale.set(1.18, 1.15, 1.0);
+    } else if (family === 'lmg' && magAssetId === 'att_mag_ar_drum') {
+      mag.scale.setScalar(1.08);
+    } else if (magId === 'extended' && magAssetId !== 'att_mag_pistol_ext' && family !== 'p90') {
+      mag.scale.y = 1.24;
+    }
+    if ((family === 'vector' || family === 'mac10') && magAssetId === 'att_mag_smg_stick') {
+      // Neutralize baked -0.06 rad tilt so stick mags align coaxially with angled socket_mag
+      mag.rotation.x = 0.06;
+    }
+    if (family === 'vector' && magId === 'drum') {
+      mag.position.set(0, -0.022, 0);
+      mag.scale.setScalar(0.86);
+    }
     applyGunsmithSlots(mag, mats, cfg.reticleColor);
     if (magId === 'fast' || magId === 'incendiary' || magId === 'fmj') {
       const bandCol = magId === 'fast' ? '#eab308' : magId === 'incendiary' ? '#f97316' : '#38bdf8';
       const bandY = family === 'p90' ? 0.032 : (isPistol ? -0.105 : -0.10);
-      const bandZ = family === 'p90' ? 0.0 : (isPistol ? 0.025 : -0.011);
+      const bandZ = family === 'p90' ? 0.0 : (isPistol ? 0.025 : (family === 'vector' || family === 'mac10') ? 0.005 : -0.011);
+      const bandRx = (family === 'vector' || family === 'mac10') ? -0.06 : isPistol ? -0.26 : family === 'p90' ? 0 : 0.10;
       addBox(
         mag,
-        isPistol ? 0.028 : family === 'lmg' ? 0.095 : 0.036,
+        isPistol ? 0.028 : family === 'lmg' ? 0.095 : 0.032,
         0.016,
-        isPistol ? 0.042 : family === 'p90' ? 0.048 : 0.056,
+        isPistol ? 0.042 : family === 'p90' ? 0.048 : 0.046,
         new THREE.MeshBasicMaterial({ color: bandCol }),
         0,
         bandY,
         bandZ,
-        isPistol ? -0.26 : family === 'p90' ? 0 : 0.10
+        bandRx
       );
     }
     sockMag.add(mag);
@@ -556,6 +573,11 @@ function buildModularGlbWeapon(weaponDef, cfg, mats, options, spec) {
     resolvedGripLeft.z = Math.max(resolvedGripLeft.z, -0.165);
   }
 
+  const resolvedOpticEye = toRootPoint(root, eyeNode, new THREE.Vector3(0, isPistol ? 0.060 : 0.075, isPistol ? 0.12 : 0.16));
+  if (opticId === 'iron' && isPistol && (weaponDef.id === 'g18' || effMuzzleId === 'tactical_silencer' || effMuzzleId === 'monolithic_silencer')) {
+    resolvedOpticEye.y = Math.max(resolvedOpticEye.y, 0.060);
+  }
+
   root.updateMatrixWorld(true);
   root.userData = {
     isModularGlb: true,
@@ -565,7 +587,7 @@ function buildModularGlbWeapon(weaponDef, cfg, mats, options, spec) {
     attachmentAssetIds,
     isTwoHandedMelee: false,
     muzzlePoint: toRootPoint(root, muzzleNode, new THREE.Vector3(0, isPistol ? 0.024 : 0.015, isPistol ? -0.2 : -0.58)),
-    opticEyePoint: toRootPoint(root, eyeNode, new THREE.Vector3(0, isPistol ? 0.054 : 0.075, isPistol ? 0.12 : 0.16)),
+    opticEyePoint: resolvedOpticEye,
     ejectionPort: toRootPoint(root, chassis.getObjectByName('eject_point'), new THREE.Vector3(0.036, 0.018, -0.01)),
     gripLeft: resolvedGripLeft,
     gripRight: toRootPoint(root, chassis.getObjectByName('grip_right'), new THREE.Vector3(isPistol ? 0.008 : 0, isPistol ? -0.082 : -0.064, isPistol ? 0.068 : 0.105)),

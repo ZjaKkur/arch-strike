@@ -1,8 +1,10 @@
 // Sistema de combate: raycast balístico con headshots, perdigones, FMJ, fuego incendiario,
 // trazadores, impactos, cuerpo a cuerpo, y física 3D de granadas/molotov/flash/humo/semtex/stim.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { audio } from '../audio/audioEngine.js';
 import { disposeObject3D } from '../utils/dispose3d.js';
+import { sampleGroundHeight } from '../maps/mapBuilder.js';
 
 function isEnemyTarget(bot, ownerTeam = 'blue') {
   if (!bot.alive) return false;
@@ -299,13 +301,182 @@ export class CombatSystem {
   }
 
   createFireZone(pos, radius, duration, ownerTeam = 'blue') {
-    const mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius, radius * 1.05, 0.35, 16),
-      new THREE.MeshBasicMaterial({ color: '#f97316', transparent: true, opacity: 0.62 })
-    );
-    mesh.position.set(pos.x, pos.y + 0.18, pos.z);
-    this.scene.add(mesh);
-    this.fireZones.push({ mesh, pos: pos.clone(), radius, life: duration, tick: 0.2, ownerTeam });
+    const groundY = sampleGroundHeight(this.mapData, pos.x, pos.z, pos.y);
+    const zonePos = new THREE.Vector3(pos.x, groundY, pos.z);
+    const isPerf = Boolean(this.fxPool?.perf);
+
+    const group = new THREE.Group();
+    group.position.copy(zonePos);
+    group.userData = { isLayeredMolotov: true, uTime: 0 };
+
+    // 1) Ground-hugging scorched ember glow disc
+    const groundGeo = new THREE.CircleGeometry(radius * 1.04, 24);
+    groundGeo.rotateX(-Math.PI / 2);
+    const groundMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uFade: { value: 1.0 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv * 2.0 - 1.0;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uFade;
+        varying vec2 vUv;
+        float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
+        void main() {
+          float r = length(vUv);
+          if (r > 1.0) discard;
+          float n = noise(vUv * 4.5 + vec2(uTime * 0.4, -uTime * 0.5)) * 0.65
+                  + noise(vUv * 9.5 - vec2(uTime * 0.7, uTime * 0.35)) * 0.35;
+          float edge = smoothstep(1.0, 0.38, r + (n - 0.5) * 0.22);
+          float core = smoothstep(0.75, 0.0, r) * (0.65 + n * 0.55);
+          float cracks = smoothstep(0.56, 0.85, n) * smoothstep(0.95, 0.2, r);
+          vec3 charCol = vec3(0.08, 0.04, 0.02);
+          vec3 emberCol = vec3(0.95, 0.32, 0.04);
+          vec3 hotCol = vec3(1.0, 0.82, 0.24);
+          vec3 col = mix(charCol, emberCol, clamp(core * 0.85 + cracks * 0.9, 0.0, 1.0));
+          col = mix(col, hotCol, clamp(cracks * 0.7 + pow(max(0.0, core), 2.2) * 0.5, 0.0, 1.0));
+          gl_FragColor = vec4(col, edge * 0.84 * uFade);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+    groundMesh.position.y = 0.035;
+    group.add(groundMesh);
+
+    // 2) Merged turbulent flame tongues (filtered against nearby AABB colliders so flames never pierce walls)
+    const isInsideWall = (wx, wz) => {
+      const checkY = groundY + 0.55;
+      for (const c of this.mapData.colliders || []) {
+        if (checkY > c.minY + 0.05 && checkY < c.maxY - 0.05
+          && wx > c.minX + 0.05 && wx < c.maxX - 0.05
+          && wz > c.minZ + 0.05 && wz < c.maxZ - 0.05) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const flameCount = isPerf ? 10 : 18;
+    const tongueGeos = [];
+    for (let i = 0; i < flameCount; i++) {
+      const ringT = i / flameCount;
+      const ang = i * 2.39996 + Math.random() * 0.25;
+      const dist = Math.pow(ringT, 0.65) * radius * 0.78;
+      const lx = Math.cos(ang) * dist;
+      const lz = Math.sin(ang) * dist;
+      if (isInsideWall(zonePos.x + lx, zonePos.z + lz)) continue;
+      const h = (1.15 + (1 - ringT * 0.45) * 1.15) * (0.85 + Math.random() * 0.35);
+      const w = (0.78 + Math.random() * 0.42);
+      const quadA = new THREE.PlaneGeometry(w, h, 1, 3);
+      quadA.translate(0, h * 0.5, 0);
+      quadA.rotateY(ang);
+      quadA.translate(lx, 0.02, lz);
+      const quadB = new THREE.PlaneGeometry(w, h, 1, 3);
+      quadB.translate(0, h * 0.5, 0);
+      quadB.rotateY(ang + Math.PI * 0.5);
+      quadB.translate(lx, 0.02, lz);
+      tongueGeos.push(quadA.index ? quadA.toNonIndexed() : quadA);
+      tongueGeos.push(quadB.index ? quadB.toNonIndexed() : quadB);
+      quadA.dispose();
+      quadB.dispose();
+    }
+    if (tongueGeos.length === 0) {
+      const q = new THREE.PlaneGeometry(radius * 1.1, 1.4, 1, 3);
+      q.translate(0, 0.7, 0);
+      tongueGeos.push(q.index ? q.toNonIndexed() : q);
+      q.dispose();
+    }
+    const flameGeo = mergeGeometries(tongueGeos, false);
+    tongueGeos.forEach((g) => g.dispose());
+
+    const flameMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uFade: { value: 1.0 },
+      },
+      vertexShader: `
+        uniform float uTime;
+        varying vec2 vUv;
+        varying float vSeed;
+        void main() {
+          vUv = uv;
+          vSeed = position.x * 1.73 + position.z * 2.19;
+          vec3 p = position;
+          float sway = pow(clamp(uv.y, 0.0, 1.0), 1.6);
+          p.x += sin(uTime * 6.5 + vSeed + uv.y * 4.0) * 0.16 * sway;
+          p.z += cos(uTime * 5.8 + vSeed * 1.3 + uv.y * 3.5) * 0.14 * sway;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uFade;
+        varying vec2 vUv;
+        varying float vSeed;
+        float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
+        void main() {
+          float xDist = abs(vUv.x - 0.5) * 2.0;
+          float n = noise(vec2(vUv.x * 3.4 + vSeed, vUv.y * 4.2 - uTime * 3.8)) * 0.65
+                  + noise(vec2(vUv.x * 7.2 - vSeed, vUv.y * 8.5 - uTime * 6.2)) * 0.35;
+          float shape = (1.0 - smoothstep(0.05, 0.96, xDist + vUv.y * 0.55)) * smoothstep(0.0, 0.16, vUv.y);
+          float flame = smoothstep(0.24, 0.72, shape + (n - 0.42) * 0.78) * (1.0 - smoothstep(0.76, 1.0, vUv.y));
+          if (flame < 0.04) discard;
+          // Blackbody thermal gradient: white-yellow base -> vivid orange -> crimson tip
+          vec3 col = mix(vec3(0.95, 0.16, 0.03), vec3(1.0, 0.56, 0.08), clamp(flame * 1.15 - vUv.y * 0.25, 0.0, 1.0));
+          col = mix(col, vec3(1.0, 0.95, 0.62), clamp((1.0 - vUv.y * 1.35) * flame * 0.95, 0.0, 1.0));
+          gl_FragColor = vec4(col, flame * 0.78 * uFade);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const flameMesh = new THREE.Mesh(flameGeo, flameMat);
+    group.add(flameMesh);
+
+    this.scene.add(group);
+    this.fireZones.push({
+      mesh: group,
+      mats: [groundMat, flameMat],
+      pos: zonePos,
+      radius,
+      life: duration,
+      age: 0,
+      tick: 0.2,
+      emitTick: 0.02,
+      ownerTeam,
+    });
     audio.playMolotov();
   }
 
@@ -448,12 +619,24 @@ export class CombatSystem {
       }
     }
 
-    // Update Molotov fire zones
+    // Update layered Molotov fire zones
     for (let i = this.fireZones.length - 1; i >= 0; i--) {
       const f = this.fireZones[i];
       f.life -= dt;
+      f.age = (f.age || 0) + dt;
       f.tick -= dt;
-      f.mesh.material.opacity = 0.45 + Math.sin(f.life * 14) * 0.16;
+      f.emitTick = (f.emitTick ?? 0.09) - dt;
+      const fade = Math.max(0, Math.min(1.0, f.life / 1.1));
+      if (Array.isArray(f.mats)) {
+        for (const m of f.mats) {
+          if (m?.uniforms?.uTime) m.uniforms.uTime.value = f.age;
+          if (m?.uniforms?.uFade) m.uniforms.uFade.value = fade;
+        }
+      }
+      if (f.emitTick <= 0 && f.life > 0.25) {
+        f.emitTick = 0.09;
+        this.fxPool?.emitFireZoneParticles?.(f.pos, f.radius);
+      }
       if (f.tick <= 0) {
         f.tick = 0.45;
         for (const b of bots) {

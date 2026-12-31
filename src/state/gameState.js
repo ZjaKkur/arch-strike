@@ -1,6 +1,6 @@
-// Estado persistente de Arch Strike Version 1 (localStorage XDG en Arch Linux)
-import { WEAPON_BY_ID, MELEE_BY_ID, WEAPON_CATALOG, MELEE_CATALOG } from '../weapons/weaponCatalog.js';
-import { createDefaultCustomConfig } from '../weapons/attachmentCatalog.js';
+// Estado persistente de Arch Strike 2.0 (localStorage + disco XDG en Arch Linux)
+import { WEAPON_BY_ID, MELEE_BY_ID, WEAPON_CATALOG, MELEE_CATALOG, getWeaponDef, resolveWeaponId } from '../weapons/weaponCatalog.js';
+import { createDefaultCustomConfig, getPerk } from '../weapons/attachmentCatalog.js';
 import { probeHardware } from '../engine/hardwareProbe.js';
 
 const STORAGE_KEY = 'arch_strike_save_v1';
@@ -387,6 +387,7 @@ function mergeParsedState(parsed) {
   for (const [wid, wc] of Object.entries(state.weaponConfigs)) {
     if (wc && typeof wc === 'object') {
       wc.customName = sanitizeCustomWeaponName(wc.customName || '');
+      wc.perk = getPerk(wc.perk, getWeaponDef(wid)).id;
     } else {
       delete state.weaponConfigs[wid];
     }
@@ -552,77 +553,89 @@ export function getActiveLoadout() {
 }
 
 export function getWeaponConfig(weaponId) {
-  const def = WEAPON_BY_ID[weaponId] || MELEE_BY_ID[weaponId];
+  const def = getWeaponDef(weaponId);
   if (!def) return null;
-  const existing = state.weaponConfigs[weaponId];
+  const canonId = def.id;
+  const existing = state.weaponConfigs[canonId];
   if (!existing) {
     return createDefaultCustomConfig(def);
   }
   if (typeof existing.customName !== 'string') {
     existing.customName = '';
   }
+  existing.perk = getPerk(existing.perk, def).id;
   return existing;
 }
 
 export function setWeaponConfig(weaponId, cfg) {
+  const def = getWeaponDef(weaponId);
+  const canonId = def ? def.id : resolveWeaponId(weaponId);
   const copy = JSON.parse(JSON.stringify(cfg));
   copy.customName = sanitizeCustomWeaponName(copy.customName || '');
-  state.weaponConfigs[weaponId] = copy;
+  copy.perk = getPerk(copy.perk, def).id;
+  state.weaponConfigs[canonId] = copy;
   saveState();
 }
 
 export function setWeaponCustomName(weaponId, rawName) {
-  const def = WEAPON_BY_ID[weaponId] || MELEE_BY_ID[weaponId];
+  const def = getWeaponDef(weaponId);
   if (!def) return '';
-  const cfg = state.weaponConfigs[weaponId] || createDefaultCustomConfig(def);
+  const canonId = def.id;
+  const cfg = state.weaponConfigs[canonId] || createDefaultCustomConfig(def);
   const clean = sanitizeCustomWeaponName(rawName);
   cfg.customName = clean;
-  state.weaponConfigs[weaponId] = cfg;
+  cfg.perk = getPerk(cfg.perk, def).id;
+  state.weaponConfigs[canonId] = cfg;
   saveState({ immediate: true });
   return clean;
 }
 
 export function resetWeaponConfig(weaponId) {
-  const def = WEAPON_BY_ID[weaponId] || MELEE_BY_ID[weaponId];
+  const def = getWeaponDef(weaponId);
   if (!def) return null;
-  state.weaponConfigs[weaponId] = createDefaultCustomConfig(def);
+  state.weaponConfigs[def.id] = createDefaultCustomConfig(def);
   saveState();
-  return state.weaponConfigs[weaponId];
+  return state.weaponConfigs[def.id];
 }
 
 export function saveBlueprint(weaponId, name, cfg) {
+  const def = getWeaponDef(weaponId);
+  const canonId = def ? def.id : resolveWeaponId(weaponId);
   const cleanName = (name || 'Mi Blueprint').trim().slice(0, 24);
-  if (!state.blueprints[weaponId]) state.blueprints[weaponId] = [];
-  const existing = state.blueprints[weaponId].find((b) => b.name === cleanName);
+  if (!state.blueprints[canonId]) state.blueprints[canonId] = [];
+  const existing = state.blueprints[canonId].find((b) => b.name === cleanName);
   const copy = JSON.parse(JSON.stringify(cfg));
+  copy.perk = getPerk(copy.perk, def).id;
   if (existing) {
     existing.config = copy;
   } else {
-    state.blueprints[weaponId].push({ name: cleanName, config: copy });
+    state.blueprints[canonId].push({ name: cleanName, config: copy });
   }
   saveState();
 }
 
 export function deleteBlueprint(weaponId, name) {
-  if (!state.blueprints[weaponId]) return;
-  state.blueprints[weaponId] = state.blueprints[weaponId].filter((b) => b.name !== name);
+  const canonId = resolveWeaponId(weaponId);
+  if (!state.blueprints[canonId]) return;
+  state.blueprints[canonId] = state.blueprints[canonId].filter((b) => b.name !== name);
   saveState();
 }
 
 export function isWeaponUnlocked(weaponId) {
   if (state.sandboxUnlockAll) return true;
-  const def = WEAPON_BY_ID[weaponId] || MELEE_BY_ID[weaponId];
+  const def = getWeaponDef(weaponId);
   if (!def || def.price === 0) return true;
-  return state.unlockedWeapons.includes(weaponId);
+  return state.unlockedWeapons.includes(def.id);
 }
 
 export function unlockWeapon(weaponId) {
-  const def = WEAPON_BY_ID[weaponId] || MELEE_BY_ID[weaponId];
+  const def = getWeaponDef(weaponId);
   if (!def) return false;
-  if (isWeaponUnlocked(weaponId)) return true;
+  const canonId = def.id;
+  if (isWeaponUnlocked(canonId)) return true;
   if (state.profile.credits < def.price) return false;
   state.profile.credits -= def.price;
-  if (!state.unlockedWeapons.includes(weaponId)) state.unlockedWeapons.push(weaponId);
+  if (!state.unlockedWeapons.includes(canonId)) state.unlockedWeapons.push(canonId);
   saveState();
   return true;
 }

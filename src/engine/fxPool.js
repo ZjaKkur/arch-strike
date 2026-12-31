@@ -1,6 +1,7 @@
 // Motor de efectos agrupados con InstancedMesh y object pooling (cero asignaciones por disparo)
 // Maneja trazadores, casquillos con gravedad/rebote, chispas de pared, destellos de impacto y explosiones multicapa.
 import * as THREE from 'three';
+import { audio } from '../audio/audioEngine.js';
 
 const MAX_TRACERS = 64;
 const MAX_SHELLS = 48;
@@ -339,6 +340,49 @@ export class FxPool {
     this.spawnWallSparks(pos, Math.max(4, Math.round(14 * bScale)), '#f97316');
   }
 
+  emitFireZoneParticles(pos, radius = 3.2) {
+    const scale = this._budgetScale();
+    if (scale <= 0) return;
+    const emberCount = Math.max(1, Math.round(3 * scale));
+    for (let i = 0; i < emberCount; i++) {
+      if (this.sparks.length >= MAX_SPARKS) this.sparks.shift();
+      const ang = Math.random() * Math.PI * 2;
+      const dist = Math.sqrt(Math.random()) * radius * 0.84;
+      this.sparks.push({
+        x: pos.x + Math.cos(ang) * dist,
+        y: pos.y + 0.14 + Math.random() * 0.35,
+        z: pos.z + Math.sin(ang) * dist,
+        vx: (Math.random() - 0.5) * 0.9,
+        vy: 1.4 + Math.random() * 1.9,
+        vz: (Math.random() - 0.5) * 0.9,
+        color: i % 2 === 0 ? '#fef08a' : '#f97316',
+        size: 0.72 + Math.random() * 0.45,
+        buoyant: true,
+        phase: Math.random() * Math.PI * 2,
+        life: 0.75 + Math.random() * 0.55,
+        maxLife: 1.3,
+      });
+    }
+    if (Math.random() < 0.42 * scale + 0.12) {
+      if (this.smokes.length >= MAX_SMOKE) this.smokes.shift();
+      const ang = Math.random() * Math.PI * 2;
+      const dist = Math.sqrt(Math.random()) * radius * 0.58;
+      this.smokes.push({
+        x: pos.x + Math.cos(ang) * dist,
+        y: pos.y + 0.75 + Math.random() * 0.4,
+        z: pos.z + Math.sin(ang) * dist,
+        vx: (Math.random() - 0.5) * 0.55,
+        vy: 1.6 + Math.random() * 1.1,
+        vz: (Math.random() - 0.5) * 0.55,
+        startS: 0.58,
+        endS: 1.55 + Math.random() * 0.55,
+        color: Math.random() > 0.5 ? '#27272a' : '#3f3f46',
+        life: 1.15 + Math.random() * 0.55,
+        maxLife: 1.7,
+      });
+    }
+  }
+
   update(dt, cameraOrPos = null) {
     const camObj = cameraOrPos && cameraOrPos.isCamera ? cameraOrPos : null;
     const cameraPos = camObj ? camObj.position : cameraOrPos;
@@ -410,6 +454,9 @@ export class FxPool {
       if (s.y <= s.floorY) {
         s.y = s.floorY;
         if (s.bounced < 2 && Math.abs(s.vy) > 0.6) {
+          if (s.bounced === 0 && typeof audio.playShellBounce === 'function') {
+            audio.playShellBounce(s.size < 0.82);
+          }
           s.vy = -s.vy * 0.42;
           s.vx *= 0.62;
           s.vz *= 0.62;
@@ -454,7 +501,7 @@ export class FxPool {
       this.shellMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 3) Wall sparks
+    // 3) Wall sparks + buoyant rising fire embers
     for (let i = this.sparks.length - 1; i >= 0; i--) {
       const p = this.sparks[i];
       p.life -= dt;
@@ -463,15 +510,25 @@ export class FxPool {
         this.sparks.pop();
         continue;
       }
-      p.vy -= 16.0 * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      if (p.y < 0.03) {
-        p.y = 0.03;
-        p.vy *= -0.35;
-        p.vx *= 0.6;
-        p.vz *= 0.6;
+      if (p.buoyant) {
+        p.phase = (p.phase || 0) + dt * 5.2;
+        p.vx += Math.sin(p.phase) * 1.4 * dt;
+        p.vz += Math.cos(p.phase * 1.15) * 1.4 * dt;
+        p.vy = Math.min(4.2, p.vy + 1.8 * dt);
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+      } else {
+        p.vy -= 16.0 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        if (p.y < 0.03) {
+          p.y = 0.03;
+          p.vy *= -0.35;
+          p.vx *= 0.6;
+          p.vz *= 0.6;
+        }
       }
     }
     for (let i = 0; i < this.sparks.length; i++) {

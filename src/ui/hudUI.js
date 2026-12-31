@@ -442,6 +442,11 @@ export function renderHud(hudRoot, data) {
     refs.wName.innerHTML = safeWeapon;
     const isLowAmmo = data.weaponSlot !== 'melee' && !data.reloading && data.magSize > 0
       && data.mag <= Math.max(3, Math.ceil(data.magSize * 0.25));
+    const fmLabel = data.fireMode || '';
+    const fmHtml = data.weaponSlot !== 'melee'
+      ? `<span class="gadget-pill ${data.hasSelectFire ? 'ready' : ''}" data-ref-fm="1">${data.hasSelectFire ? '[X] ' : ''}${escapeHtml(fmLabel)}</span>`
+      : '';
+    const akHtml = data.isAkimbo ? '<span class="gadget-pill ready">AKIMBO 2×</span>' : '';
     const ammoHtml = data.weaponSlot === 'melee'
       ? '<span class="ammo-big">∞</span>'
       : `<span class="ammo-big ${isLowAmmo ? 'low-ammo' : ''}">${data.reloading ? '...' : data.mag}</span> <span class="ammo-res">/ ${data.reserve}</span>`;
@@ -456,6 +461,7 @@ export function renderHud(hudRoot, data) {
       }
     }
     const gHtml = `
+      ${fmHtml}${akHtml}
       <span class="gadget-pill">[G] ${escapeHtml(data.lethal.name.split(' ')[0])} ×${data.lethal.count}</span>
       <span class="gadget-pill">[L] ${escapeHtml(data.tactical.name.split(' ')[0])} ×${data.tactical.count}</span>
       <span class="gadget-pill ${data.flashlightOn ? 'ready' : ''}">[F] Luz</span>
@@ -483,8 +489,10 @@ export function renderHud(hudRoot, data) {
       refs.stars.innerHTML = starsHtml;
     }
     refs.wName.innerHTML = safeWeapon;
+    const fmSuffix = data.weaponSlot !== 'melee' && data.hasSelectFire ? ` • [X] ${data.fireMode}` : '';
+    const akSuffix = data.isAkimbo ? ' • AKIMBO' : '';
     refs.ammoText.textContent = data.weaponSlot === 'melee' ? 'C/C' : `${data.reloading ? '...' : data.mag}-${data.reserve}`;
-    refs.gadgetsText.textContent = `[G] ${data.lethal.count} • [L] ${data.tactical.count} • [F] Luz${data.flashlightOn ? ' ON' : ''}`;
+    refs.gadgetsText.textContent = `[G] ${data.lethal.count} • [L] ${data.tactical.count} • [F] Luz${data.flashlightOn ? ' ON' : ''}${fmSuffix}${akSuffix}`;
   } else if (theme === 'gta5') {
     refs.hpBar.style.width = `${hpPct}%`;
     refs.arBar.style.width = `${arPct}%`;
@@ -500,11 +508,14 @@ export function renderHud(hudRoot, data) {
       cache.ammoHtml = ammoHtml;
       refs.ammoHtml.innerHTML = ammoHtml;
     }
+    const fmSuffix5 = data.weaponSlot !== 'melee' && data.hasSelectFire ? ` • [X] ${data.fireMode}` : '';
+    const akSuffix5 = data.isAkimbo ? ' • AKIMBO' : '';
     refs.wName.innerHTML = safeWeapon;
-    refs.gadgetsText.textContent = `Rueda [ALT/B] • [G] ${data.lethal.count} • [L] ${data.tactical.count} • [F] Luz${data.flashlightOn ? ' ON' : ''} • [Q]`;
+    refs.gadgetsText.textContent = `Rueda [ALT/B] • [G] ${data.lethal.count} • [L] ${data.tactical.count} • [F] Luz${data.flashlightOn ? ' ON' : ''} • [Q]${fmSuffix5}${akSuffix5}`;
   } else {
+    const fmSuffixKr = data.weaponSlot !== 'melee' && data.hasSelectFire ? ` [${data.fireMode}]` : '';
     refs.hpText.textContent = String(data.health);
-    refs.ammoText.textContent = data.weaponSlot === 'melee' ? '∞' : `${data.reloading ? '...' : data.mag}/${data.reserve}`;
+    refs.ammoText.textContent = data.weaponSlot === 'melee' ? '∞' : `${data.reloading ? '...' : data.mag}/${data.reserve}${fmSuffixKr}`;
     refs.speedText.textContent = `${data.speed.toFixed(1)} u/s`;
   }
 

@@ -1,5 +1,5 @@
-// Catálogo completo de armas, cuerpo a cuerpo, equipamiento y rachas para Arch Strike Version 1
-// Incluye las 33 armas de referencia de Combat Arena + 11 armas adicionales (44 armas de fuego),
+// Catálogo completo de armas, cuerpo a cuerpo, equipamiento y rachas para Arch Strike 2.0
+// Incluye las 33 armas de referencia de Combat Arena + 12 armas adicionales (45 armas de fuego),
 // 6 armas cuerpo a cuerpo, 8 equipamientos (4 letales + 4 tácticos) y 3 rachas de bajas.
 
 export const WEAPON_CATEGORIES = [
@@ -22,7 +22,7 @@ export const RARITY_COLORS = {
 
 const mkZones = (receiver, barrel, stock, mag) => ({ receiver, barrel, stock, mag });
 
-// 44 armas de fuego (36 primarias + 8 secundarias)
+// 45 armas de fuego (37 primarias + 8 secundarias)
 export const WEAPON_CATALOG = [
   // ======================== RIFLES DE ASALTO (AR) ========================
   {
@@ -221,6 +221,13 @@ export const WEAPON_CATALOG = [
     stats: { damage: 62, fireRate: 280, semi: true, range: 108, accuracy: 89, recoil: 42, mobility: 68, reloadTime: 2.35, magSize: 20, reserve: 100, pellets: 1, adsTime: 0.24, headshotMult: 2.05, armorPen: 0.84 },
     blueprint: { shape: 'dmr', barrelLen: 0.54, magType: 'box', stockType: 'adjustable', carryHandle: false, bipod: false, colors: mkZones('#303338', '#22252a', '#26292e', '#6f747b') },
     defaultAttachments: { optic: 'acog', muzzle: 'standard', barrel: 'standard', underbarrel: 'none', laser: 'none', magazine: 'standard', stock: 'standard' },
+  },
+  {
+    id: 'sks', name: 'SKS', category: 'dmr', slot: 'primary', rarity: 'common', price: 0,
+    desc: 'Carabina semiautomática clásica 7.62mm con culata de madera y gran control.',
+    stats: { damage: 52, fireRate: 310, semi: true, range: 98, accuracy: 88, recoil: 32, mobility: 73, reloadTime: 2.1, magSize: 20, reserve: 100, pellets: 1, adsTime: 0.22, headshotMult: 1.95, armorPen: 0.74 },
+    blueprint: { shape: 'ak', barrelLen: 0.54, magType: 'curved', stockType: 'wood', carryHandle: false, bipod: false, colors: mkZones('#363b42', '#23272d', '#8b5732', '#2c3036') },
+    defaultAttachments: { optic: 'iron', muzzle: 'standard', barrel: 'standard', underbarrel: 'none', laser: 'none', magazine: 'standard', stock: 'standard' },
   },
 
   // ======================== ESCOPETAS (SHOTGUN) ========================
@@ -448,12 +455,24 @@ export const MELEE_BY_ID = Object.fromEntries(MELEE_CATALOG.map((m) => [m.id, m]
 export const EQUIPMENT_BY_ID = Object.fromEntries(EQUIPMENT_CATALOG.map((e) => [e.id, e]));
 export const KILLSTREAK_BY_ID = Object.fromEntries(KILLSTREAK_CATALOG.map((k) => [k.id, k]));
 
+export const WEAPON_ID_ALIASES = {
+  five_seven: 'fiveseven',
+  m14_ebr: 'mk14_ebr',
+  vector45: 'vector',
+};
+
+export function resolveWeaponId(id) {
+  if (!id || typeof id !== 'string') return id;
+  return WEAPON_ID_ALIASES[id] || id;
+}
+
 export function getAllWeaponIds() {
   return WEAPON_CATALOG.map((w) => w.id);
 }
 
 export function getWeaponDef(id) {
-  return WEAPON_BY_ID[id] || MELEE_BY_ID[id] || null;
+  const canon = resolveWeaponId(id);
+  return WEAPON_BY_ID[canon] || MELEE_BY_ID[canon] || null;
 }
 
 export function getPrimaryWeapons() {

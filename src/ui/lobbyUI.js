@@ -121,7 +121,7 @@ export function renderLobby(container, actions) {
           </div>
           <div class="controls-mini">
             <kbd>WASD</kbd> Mover • <kbd>Shift</kbd> Sprint • <kbd>C</kbd>/<kbd>Ctrl</kbd> Slide • <kbd>Espacio</kbd> Salto • <kbd>Click</kbd> Disparo / ADS<br/>
-            <kbd>R</kbd> Recargar • <kbd>Q</kbd> Última arma • <kbd>I</kbd> Inspeccionar • <kbd>F</kbd> Linterna • <kbd>1/2/3</kbd> Armas<br/>
+            <kbd>R</kbd> Recargar • <kbd>Q</kbd> Última arma • <kbd>X</kbd> Modo fuego • <kbd>I</kbd> Inspeccionar • <kbd>F</kbd> Linterna • <kbd>1/2/3</kbd> Armas<br/>
             <kbd>G</kbd> Letal • <kbd>L</kbd> Táctico • <kbd>E</kbd> Recoger / Suministros • <kbd>5/6/7</kbd> Rachas • <kbd>Tab</kbd> Marcador • <kbd>Alt</kbd> Rueda
           </div>
         </div>

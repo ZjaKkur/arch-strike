@@ -139,6 +139,101 @@ export function getAttachment(slot, id) {
   return list.find((a) => a.id === id) || list[0];
 }
 
+export const AKIMBO_WEAPON_IDS = new Set([
+  'g18', 'p320', 'fiveseven', 'm1911', 'deagle', 'usp_s', 'python357',
+  'mac10', 'mp7', 'vector',
+]);
+
+export const SELECT_FIRE_CATEGORIES = new Set(['ar', 'dmr']);
+
+export const PERK_CATALOG = [
+  {
+    id: 'none',
+    name: 'Sin Ventaja',
+    badge: 'BASE',
+    desc: 'Configuración estándar sin habilidad adicional.',
+    pros: [],
+    cons: [],
+    compatible: () => true,
+  },
+  {
+    id: 'akimbo',
+    name: 'Akimbo (Doble Empuñadura)',
+    badge: '2× ARMAS',
+    desc: 'Equipa un arma en cada mano con disparo alternado y doble capacidad. Deshabilita apuntar con mira (ADS).',
+    pros: ['Doble arma FP', '×2 Capacidad total', '+32% Cadencia efectiva'],
+    cons: ['Sin ADS (solo cadera)', '+18% Tiempo recarga', '-14 Precisión'],
+    compatible: (w) => Boolean(w && w.slot !== 'melee' && AKIMBO_WEAPON_IDS.has(w.id)),
+  },
+  {
+    id: 'select_fire',
+    name: 'Selector de Fuego',
+    badge: '[X] MODO',
+    desc: 'Permite alternar en partida con [X] entre AUTO, RÁFAGA y SEMI adaptando cadencia y retroceso.',
+    pros: ['Alterna AUTO / RÁFAGA / SEMI con [X]', '+4 Control'],
+    cons: [],
+    compatible: (w) => Boolean(w && w.slot !== 'melee' && SELECT_FIRE_CATEGORIES.has(w.category)),
+  },
+  {
+    id: 'sleight_of_hand',
+    name: 'Prestidigitación',
+    badge: 'RECARGA',
+    desc: 'Técnica táctica que acelera la recarga un 25%.',
+    pros: ['-25% Tiempo de recarga'],
+    cons: [],
+    compatible: (w) => Boolean(w && w.slot !== 'melee'),
+  },
+  {
+    id: 'full_ammo',
+    name: 'Munición Completa',
+    badge: 'RESERVA',
+    desc: 'Despliega y reaparece con munición de reserva al máximo.',
+    pros: ['+85% Munición de reserva inicial'],
+    cons: [],
+    compatible: (w) => Boolean(w && w.slot !== 'melee'),
+  },
+  {
+    id: 'kill_reload',
+    name: 'Recarga al Matar',
+    badge: 'BAJA+',
+    desc: 'Recupera automáticamente 40% del cargador tras cada baja.',
+    pros: ['+40% Cargador por baja'],
+    cons: [],
+    compatible: (w) => Boolean(w && w.slot !== 'melee'),
+  },
+  {
+    id: 'fast_draw',
+    name: 'Disparo Rápido',
+    badge: 'ÁGIL',
+    desc: 'Desenfunde y transición de sprint a disparo mucho más veloces.',
+    pros: ['-35% Desenfunde y Sprint-a-fuego', '+3 Movilidad'],
+    cons: [],
+    compatible: (w) => Boolean(w && w.slot !== 'melee'),
+  },
+  {
+    id: 'light_blade',
+    name: 'Hoja Ligera',
+    badge: 'MELEE+',
+    desc: 'Empuñadura aligerada para golpes más rápidos y mayor velocidad de carrera.',
+    pros: ['+20% Velocidad de ataque', '+10 Movilidad'],
+    cons: [],
+    compatible: (w) => Boolean(w && w.slot === 'melee'),
+  },
+];
+
+export function getPerksForWeapon(weaponDef) {
+  if (!weaponDef) return [PERK_CATALOG[0]];
+  return PERK_CATALOG.filter((p) => p.compatible(weaponDef));
+}
+
+export function getPerk(perkId, weaponDef = null) {
+  if (!perkId || perkId === 'none') return PERK_CATALOG[0];
+  const found = PERK_CATALOG.find((p) => p.id === perkId);
+  if (!found) return PERK_CATALOG[0];
+  if (weaponDef && !found.compatible(weaponDef)) return PERK_CATALOG[0];
+  return found;
+}
+
 export function createDefaultCustomConfig(weaponDef) {
   const baseColors = weaponDef?.blueprint?.colors || {
     receiver: '#2f343c', barrel: '#22262c', stock: '#2b2f36', mag: '#24282e',
@@ -166,6 +261,7 @@ export function createDefaultCustomConfig(weaponDef) {
     reticleColor: '#ef4444',
     charm: 'none',
     tracer: 'default',
+    perk: 'none',
     customName: '',
   };
 }
@@ -173,18 +269,39 @@ export function createDefaultCustomConfig(weaponDef) {
 export function computeWeaponStats(weaponDef, customConfig) {
   const cfg = customConfig || createDefaultCustomConfig(weaponDef);
   const b = weaponDef.stats;
+  const perk = getPerk(cfg.perk, weaponDef);
+  const perkId = perk.id;
 
   // Melee path
   if (weaponDef.slot === 'melee') {
+    const isLightBlade = perkId === 'light_blade';
+    const swingRate = isLightBlade ? +(b.swingRate * 0.80).toFixed(3) : b.swingRate;
+    const mobility = isLightBlade ? b.mobility + 10 : b.mobility;
+    const bars = {
+      damage: clamp(b.damage, 10, 100),
+      fireRate: clamp(Math.round(100 - swingRate * 80), 10, 100),
+      range: clamp(b.range * 18, 10, 100),
+      accuracy: 100,
+      control: 100,
+      mobility: clamp(mobility - 15, 20, 100),
+    };
+    const baseBars = {
+      damage: clamp(b.damage, 10, 100),
+      fireRate: clamp(Math.round(100 - b.swingRate * 80), 10, 100),
+      range: clamp(b.range * 18, 10, 100),
+      accuracy: 100,
+      control: 100,
+      mobility: clamp(b.mobility - 15, 20, 100),
+    };
     return {
       damage: b.damage,
       heavyDamage: b.heavyDamage,
-      fireRate: Math.round(60 / b.swingRate),
-      swingRate: b.swingRate,
+      fireRate: Math.round(60 / swingRate),
+      swingRate,
       range: b.range,
       accuracy: 100,
       recoil: 0,
-      mobility: b.mobility,
+      mobility,
       reloadTime: 0,
       magSize: 0,
       reserve: 0,
@@ -203,15 +320,26 @@ export function computeWeaponStats(weaponDef, customConfig) {
       zoomFov: 60,
       opticType: 'iron',
       tracerColor: '#ffffff',
-      bars: {
-        damage: clamp(b.damage, 10, 100),
-        fireRate: clamp(Math.round(100 - b.swingRate * 80), 10, 100),
-        range: clamp(b.range * 18, 10, 100),
-        accuracy: 100,
-        control: 100,
-        mobility: clamp(b.mobility - 15, 20, 100),
+      perkId,
+      perkName: perk.name,
+      isAkimbo: false,
+      canAds: false,
+      hasSelectFire: false,
+      availableFireModes: ['semi'],
+      defaultFireMode: 'semi',
+      hasKillReload: false,
+      hasFullAmmo: false,
+      drawMult: 1.0,
+      sprintToFireMult: 1.0,
+      bars,
+      deltas: {
+        damage: bars.damage - baseBars.damage,
+        fireRate: bars.fireRate - baseBars.fireRate,
+        range: bars.range - baseBars.range,
+        accuracy: 0,
+        control: 0,
+        mobility: bars.mobility - baseBars.mobility,
       },
-      deltas: { damage: 0, fireRate: 0, range: 0, accuracy: 0, control: 0, mobility: 0 },
     };
   }
 
@@ -221,9 +349,13 @@ export function computeWeaponStats(weaponDef, customConfig) {
   let recoil = b.recoil;
   let mobility = b.mobility;
   let adsTime = b.adsTime;
+  let effFireRate = b.fireRate;
   let reloadMult = 1.0;
   let magMult = 1.0;
+  let reserveMult = 1.0;
   let armorPen = b.armorPen || 0.45;
+  let drawMult = 1.0;
+  let sprintToFireMult = 1.0;
 
   let isSuppressed = false;
   let isThermal = false;
@@ -270,6 +402,39 @@ export function computeWeaponStats(weaponDef, customConfig) {
   // Barrel with integrated silencer overrides muzzle sound suppression
   if (hasIntegratedSilencer) isSuppressed = true;
 
+  // Apply weapon perk modifiers
+  const isAkimbo = perkId === 'akimbo';
+  const hasSelectFire = perkId === 'select_fire';
+  const hasKillReload = perkId === 'kill_reload';
+  const hasFullAmmo = perkId === 'full_ammo';
+  let canAds = true;
+
+  if (isAkimbo) {
+    magMult *= 2.0;
+    reloadMult *= 1.18;
+    accuracy -= 14;
+    recoil += 8;
+    mobility += 2;
+    effFireRate = Math.round(b.fireRate * (b.semi ? 1.55 : 1.32));
+    canAds = false;
+    isThermal = false;
+  } else if (hasSelectFire) {
+    recoil -= 4;
+  } else if (perkId === 'sleight_of_hand') {
+    reloadMult *= 0.75;
+  } else if (hasFullAmmo) {
+    reserveMult = 1.85;
+  } else if (perkId === 'fast_draw') {
+    adsTime -= 0.025;
+    mobility += 3;
+    drawMult = 0.65;
+    sprintToFireMult = 0.60;
+  }
+
+  const availableFireModes = hasSelectFire
+    ? (b.semi ? ['semi', 'burst', 'auto'] : b.burst > 0 ? ['burst', 'semi', 'auto'] : ['auto', 'burst', 'semi'])
+    : [b.semi ? 'semi' : b.burst > 0 ? 'burst' : 'auto'];
+
   damage = clamp(Math.round(damage), 6, 180);
   range = clamp(Math.round(range), 8, 220);
   accuracy = clamp(Math.round(accuracy), 15, 100);
@@ -278,7 +443,7 @@ export function computeWeaponStats(weaponDef, customConfig) {
   adsTime = clamp(adsTime, 0.08, 0.55);
   const reloadTime = clamp(b.reloadTime * reloadMult, 0.7, 5.2);
   const magSize = Math.max(1, Math.round(b.magSize * magMult));
-  const reserve = Math.max(magSize * 2, Math.round(b.reserve * Math.max(1, magMult * 0.85)));
+  const reserve = Math.max(magSize * 2, Math.round(b.reserve * Math.max(1, magMult * 0.85) * reserveMult));
   armorPen = clamp(armorPen, 0.15, 1.0);
 
   const tracerObj = TRACER_CATALOG.find((t) => t.id === cfg.tracer) || TRACER_CATALOG[0];
@@ -292,12 +457,12 @@ export function computeWeaponStats(weaponDef, customConfig) {
     mobility: clamp(Math.round(mob), 15, 100),
   });
 
-  const bars = barOf(damage, b.fireRate, range, accuracy, recoil, mobility);
+  const bars = barOf(damage, effFireRate, range, accuracy, recoil, mobility);
   const baseBars = barOf(b.damage, b.fireRate, b.range, b.accuracy, b.recoil, b.mobility);
 
   return {
     damage,
-    fireRate: b.fireRate,
+    fireRate: effFireRate,
     burst: b.burst || 0,
     semi: Boolean(b.semi),
     range,
@@ -324,6 +489,17 @@ export function computeWeaponStats(weaponDef, customConfig) {
     tracerColor: tracerObj.color,
     reticle: cfg.reticle || 'dot',
     reticleColor: cfg.reticleColor || '#ef4444',
+    perkId,
+    perkName: perk.name,
+    isAkimbo,
+    canAds,
+    hasSelectFire,
+    availableFireModes,
+    defaultFireMode: availableFireModes[0],
+    hasKillReload,
+    hasFullAmmo,
+    drawMult,
+    sprintToFireMult,
     bars,
     deltas: {
       damage: bars.damage - baseBars.damage,

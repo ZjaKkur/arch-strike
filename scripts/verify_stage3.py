@@ -14,6 +14,12 @@ from arch_strike_arch.server import LocalAssetServer  # noqa: E402
 
 OUT = Path(os.environ.get("ARCH_STRIKE_SHOTS_DIR", str(REPO_ROOT / ".tmp-stage3")))
 OUT.mkdir(parents=True, exist_ok=True)
+SKIP_SHOTS = os.environ.get("ARCH_STRIKE_SKIP_SHOTS") == "1"
+
+
+def snap(page, filename):
+    if not SKIP_SHOTS:
+        page.screenshot(path=str(OUT / filename))
 
 
 def wait_frames(page, n=4, extra_ms=350):
@@ -176,7 +182,7 @@ def main():
                 page.wait_for_timeout(200)
                 page.locator('.att-opt[data-att-id="heavy_precision"]').click()
                 wait_frames(page, 2, 120)
-                page.screenshot(path=str(OUT / "st3_01_gunsmith_scar_h.png"))
+                snap(page, "st3_01_gunsmith_scar_h.png")
 
                 # Showcase other iconic weapon families in Gunsmith 3D
                 gs_showcases = [
@@ -188,7 +194,7 @@ def main():
                 ]
                 for slot_name, wid, fname in gs_showcases:
                     open_gunsmith(page, slot_name, wid)
-                    page.screenshot(path=str(OUT / fname))
+                    snap(page, fname)
 
                 # Re-equip SCAR-H via real Armory UI so saveState() flushes primary='scar_h' to disk
                 page.evaluate("() => window.__ARCH_STRIKE__.showView('armory')")
@@ -202,7 +208,7 @@ def main():
                 page.wait_for_timeout(380)
                 armory_text = page.locator("#view-armory").inner_text()
                 assert "Mi Bestia" in armory_text and "SCAR-H" in armory_text, "Custom rename missing in Armory"
-                page.screenshot(path=str(OUT / "st3_07_armory_renamed.png"))
+                snap(page, "st3_07_armory_renamed.png")
 
                 page.evaluate("() => window.__ARCH_STRIKE__.showView('lobby')")
                 page.wait_for_timeout(300)
@@ -316,12 +322,12 @@ def main():
                     if wid == "scar_h":
                         hud_data = page.evaluate("() => window.__ARCH_STRIKE__.getHudData()")
                         assert hud_data["weaponName"] == "Mi Bestia" and hud_data["weaponOfficialName"] == "SCAR-H", hud_data
-                        page.screenshot(path=str(OUT / "st3_08_fp_scar_h_hip_hud.png"))
+                        snap(page, "st3_08_fp_scar_h_hip_hud.png")
 
                     if wid == "akm":
-                        page.screenshot(path=str(OUT / "st3_10_fp_akm_hip.png"))
+                        snap(page, "st3_10_fp_akm_hip.png")
                     if wid == "r870":
-                        page.screenshot(path=str(OUT / "st3_12_fp_r870_hip.png"))
+                        snap(page, "st3_12_fp_r870_hip.png")
 
                     # Cycle timer checks on fire (r870 pump, awp bolt, python357 cylinder)
                     if wid in ("r870", "awp", "python357"):
@@ -349,9 +355,9 @@ def main():
                         assert dbg_ins["inspectTimer"] > 0, f"Expected inspectTimer > 0 on {wid}: {dbg_ins}"
                         summary["inspectCheck"][wid] = dbg_ins["inspectTimer"]
                         if wid == "m249":
-                            page.screenshot(path=str(OUT / "st3_13_fp_m249_inspect.png"))
+                            snap(page, "st3_13_fp_m249_inspect.png")
                         elif wid == "katana":
-                            page.screenshot(path=str(OUT / "st3_15_fp_katana_inspect.png"))
+                            snap(page, "st3_15_fp_katana_inspect.png")
                         # Cancel inspect by pressing KeyR? Better: wait or tap right click briefly then release
                         page.mouse.down(button="right")
                         page.wait_for_timeout(100)
@@ -379,11 +385,11 @@ def main():
                             assert abs(err["x"]) < 0.015 and abs(err["y"]) < 0.015, f"{wid}/{optic} ADS misaligned: {err}"
                             summary["opticsCheck"][f"{wid}_{optic}"] = err
                             if wid == "scar_h":
-                                page.screenshot(path=str(OUT / "st3_09_fp_scar_h_ads_holo.png"))
+                                snap(page, "st3_09_fp_scar_h_ads_holo.png")
                             elif wid == "mp5":
-                                page.screenshot(path=str(OUT / "st3_11_fp_mp5_ads_iron.png"))
+                                snap(page, "st3_11_fp_mp5_ads_iron.png")
                             elif wid == "python357":
-                                page.screenshot(path=str(OUT / "st3_14_fp_python357_ads.png"))
+                                snap(page, "st3_14_fp_python357_ads.png")
                         page.mouse.up(button="right")
                         wait_frames(page, 1, 80)
 
